@@ -177,21 +177,13 @@ doc-open:
 # Docker
 # ===========================================================================
 
-## Build production Docker image
+## Build the Docker image (the vak binary; default command `vak mcp`)
 docker-build:
-	docker build --target production -t vak:latest .
+	docker build -t vak:latest .
 
-## Build development Docker image
-docker-build-dev:
-	docker build --target dev -t vak:dev .
-
-## Run production container
+## Run the MCP server in the container, on stdio
 docker-run:
-	docker compose up vak
-
-## Run development container
-docker-run-dev:
-	docker compose up vak-dev
+	docker run -i --rm vak:latest
 
 # ===========================================================================
 # Performance Profiling
@@ -270,10 +262,8 @@ help:
 	@echo "  sbom             Generate SBOM"
 	@echo ""
 	@echo "Docker:"
-	@echo "  docker-build     Build production Docker image"
-	@echo "  docker-build-dev Build development Docker image"
-	@echo "  docker-run       Run production container"
-	@echo "  docker-run-dev   Run development container"
+	@echo "  docker-build     Build the Docker image"
+	@echo "  docker-run       Run the MCP server in the container (stdio)"
 	@echo ""
 	@echo "Performance:"
 	@echo "  perf             Run full profiling suite"

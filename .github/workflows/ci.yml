@@ -119,6 +119,25 @@ jobs:
           cargo build --no-default-features
           cargo test --no-default-features --verbose
 
+  # The Docker image builds, and the binary in it answers. Main only: it is
+  # a full release build.
+  docker:
+    name: Docker Image
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t vak:ci .
+
+      - name: Check a call through the image
+        run: |
+          docker run --rm vak:ci check calculator '{"operation":"add","operands":[1,2]}'
+          if docker run --rm vak:ci check shell '{}'; then
+            echo "shell should be refused"; exit 1
+          fi
+
   # WASM skill builds
   wasm-skills:
     name: Build WASM Skills
