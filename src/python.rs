@@ -802,7 +802,7 @@ impl PyKernel {
     ///   as an unknown tool.
     #[allow(clippy::too_many_arguments)]
     fn execute_tool<'py>(
-        &mut self,
+        &self,
         py: Python<'py>,
         tool_id: &str,
         agent_id: &str,

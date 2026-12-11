@@ -8,6 +8,8 @@ native module is built, except where ``VAK_REQUIRE_NATIVE`` is set.
 from __future__ import annotations
 
 import inspect
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from vak import AgentConfig, KernelConfig, VakKernel
@@ -60,6 +62,20 @@ def test_a_tool_the_policy_does_not_allow_never_runs(kernel):
         delete_everything()
     assert calls == []
     assert len(kernel.get_audit_logs()) == 1, "the refusal is recorded"
+
+
+def test_guarded_calls_can_run_at_the_same_time(kernel):
+    # Agent frameworks run a turn's tool calls on several threads at once.
+    @kernel.guard("bot")
+    def add(a: int, b: int) -> int:
+        time.sleep(0.05)
+        return a + b
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda n: add(n, n), range(8)))
+
+    assert results == [n + n for n in range(8)]
+    assert kernel.verify_audit_chain()
 
 
 def test_an_exception_in_the_tool_fails_the_call(kernel):
