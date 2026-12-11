@@ -146,6 +146,7 @@ cargo build -p calculator --target wasm32-unknown-unknown --release
 - [docs/adr/](docs/adr/): decision records
 - [docs/python-sdk.md](docs/python-sdk.md), [docs/production-deployment.md](docs/production-deployment.md), [docs/security-hardening.md](docs/security-hardening.md), [docs/performance-tuning.md](docs/performance-tuning.md), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/migration-guide.md](docs/migration-guide.md)
 - [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [TODO.md](TODO.md), [docs/releasing.md](docs/releasing.md)
+- The documentation site is built from `docs/` with [mdBook](https://rust-lang.github.io/mdBook/): `mdbook serve` previews it, and `vercel.json` builds it on Vercel.
 
 ## Development
 

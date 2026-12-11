@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "curl -sSfL -o /tmp/mdbook.tar.gz https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz && echo '3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  /tmp/mdbook.tar.gz' | sha256sum -c - && tar -xzf /tmp/mdbook.tar.gz -C /tmp",
+  "buildCommand": "/tmp/mdbook build",
+  "outputDirectory": "target/site",
+  "cleanUrls": true
+}

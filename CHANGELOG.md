@@ -29,6 +29,9 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
   that were never released.
 - **The README's policy example is one the kernel loads.** It showed the
   `vak::policy::PolicyEngine` format, which `policy.policy_paths` doesn't read.
+- **The docs no longer promise a `/metrics` endpoint or a Helm NetworkPolicy.**
+  Nothing in VAK listens on a port; the performance guide's sizing figures are
+  marked as estimates.
 - **The Python SDK builds one abi3 wheel per platform**, for Python 3.9 and
   up. The install docs no longer say `pip install vak` (an unrelated PyPI
   project) or `pip install -e ./python` (there is no `pyproject.toml` there).
@@ -39,6 +42,7 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
   probes, and VAK has no network server. They can come back when one exists.
 
 ### Added
+- A documentation site built with mdBook from `docs/` (`book.toml`, `docs/SUMMARY.md`), checked in CI for broken links, with `vercel.json` to build it on Vercel.
 - A release workflow (`.github/workflows/release.yml`) and `docs/releasing.md`: a `v*` tag builds the `vak` binary for Linux, macOS and Windows, the wheels and sdist, drafts a GitHub release with checksums, and publishes to crates.io, PyPI and GHCR only where each is set up. Run by hand, it's a dry run.
 - `examples/demo.sh`, run in CI: an allowed call with a signed receipt, a forbidden call refused and recorded, the log and receipt verified with only the public key, and a one-word edit to the log caught.
 - `SECURITY.md` (private reporting through GitHub, and what is in scope) and `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1).
