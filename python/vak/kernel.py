@@ -27,10 +27,12 @@ Example::
 
 from __future__ import annotations
 
+import functools
+import inspect
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator, TypeVar
 
 from vak._local import LocalMemory, LocalSwarm
 from vak.agent import AgentConfig, _AgentContext
@@ -46,6 +48,8 @@ from vak.memory import Episode, MemoryItem
 from vak.policy import PolicyDecision, PolicyEffect
 from vak.skills import SkillManifest
 from vak.tools import ToolRequest, ToolResponse
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 _NO_KERNEL = (
     "needs the native kernel (vak._vak_native), which is not available; "
@@ -463,6 +467,77 @@ class VakKernel:
     def list_tools(self) -> list[str]:
         """The kernel's tools: built-ins, host handlers and loaded skills."""
         return list(self._require_kernel("list_tools").list_tools())
+
+    def register_tool(self, name: str, func: Callable[..., Any]) -> None:
+        """
+        Register a Python function as the kernel tool ``name``.
+
+        Calls to it then go through the kernel like any other tool:
+        ``execute_tool(agent_id, name, action, params)`` is admitted,
+        decided by policy, recorded, runs ``func(**params)``, is recorded
+        again, and answers with a receipt. ``func`` must return something
+        ``json.dumps`` accepts; an exception it raises fails the call.
+
+        Registering authorizes no one: the kernel's policy still has to
+        allow the tool, for example through
+        ``SecurityConfig(allowed_tools=[name])``. The function runs in this
+        process, so register only code you trust.
+
+        Raises:
+            TypeError: ``func`` isn't callable.
+            ValueError: ``name`` is empty, a built-in tool's or taken.
+            VakError: Without the native kernel.
+        """
+        self._require_kernel("register_tool").register_tool(name, func)
+
+    def guard(
+        self,
+        agent_id: str,
+        func: _F | None = None,
+        *,
+        name: str | None = None,
+    ) -> Any:
+        """
+        Put the kernel in front of a Python function.
+
+        Registers ``func`` as a kernel tool (named ``name``, or the
+        function's own name) and returns a function with the same name,
+        signature and docstring that calls it through the kernel as
+        ``agent_id``. Agent frameworks read those to describe the tool to
+        the model, so the guarded function can be handed to LangGraph,
+        the OpenAI Agents SDK or the Claude Agent SDK in place of the
+        original. Usable as a decorator::
+
+            @kernel.guard("support-bot")
+            def refund(order_id: str, amount: float) -> dict:
+                \"\"\"Refund an order.\"\"\"
+                ...
+
+        The guarded function returns what ``func`` returns.
+
+        Raises:
+            PolicyViolationError: The kernel's policy refused the call.
+                ``func`` didn't run.
+            ToolExecutionError: The kernel refused it for another reason,
+                or ``func`` raised. The call is on record either way.
+        """
+        if func is None:
+            return lambda f: self.guard(agent_id, f, name=name)
+
+        tool = name or func.__name__
+        signature = inspect.signature(func)
+        self.register_tool(tool, func)
+
+        @functools.wraps(func)
+        def guarded(*args: Any, **kwargs: Any) -> Any:
+            bound = signature.bind(*args, **kwargs)
+            bound.apply_defaults()
+            response = self.execute_tool(agent_id, tool, tool, dict(bound.arguments))
+            if not response.success:
+                raise ToolExecutionError(tool, response.error or "the tool failed")
+            return response.result
+
+        return guarded
 
     # =========================================================================
     # Audit Log

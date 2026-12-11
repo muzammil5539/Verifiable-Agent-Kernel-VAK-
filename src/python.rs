@@ -39,7 +39,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyList, PyTuple};
 
 #[cfg(feature = "python")]
-use pyo3::exceptions::{PyPermissionError, PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyPermissionError, PyRuntimeError, PyTypeError, PyValueError};
 
 #[cfg(feature = "python")]
 use std::collections::HashMap;
@@ -47,9 +47,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 #[cfg(feature = "python")]
-use crate::kernel::types::{AgentId, KernelError, PolicyDecision, SessionId, ToolRequest};
+use crate::kernel::custom_handlers::HandlerFuture;
 #[cfg(feature = "python")]
-use crate::kernel::{AgentRecord, Kernel, KernelConfig};
+use crate::kernel::types::{
+    AgentId, KernelError, PolicyDecision, SessionId, ToolRequest, ToolResponse,
+};
+#[cfg(feature = "python")]
+use crate::kernel::{AgentRecord, FunctionHandler, HandlerError, Kernel, KernelConfig};
 
 /// Python-visible risk level classification for tools and operations.
 ///
@@ -368,6 +372,29 @@ fn native_kernel(config: KernelConfig) -> PyResult<(Arc<tokio::runtime::Runtime>
         .block_on(Kernel::new(config))
         .map_err(|e| PyRuntimeError::new_err(format!("Failed to start the kernel: {e}")))?;
     Ok((Arc::new(runtime), Arc::new(kernel)))
+}
+
+/// Calls a tool registered from Python with `params` as keyword arguments,
+/// and converts what it returns to JSON. A Python exception, or a result
+/// that isn't JSON-like, is the call's error message.
+#[cfg(feature = "python")]
+fn call_python_tool(
+    py: Python<'_>,
+    func: &Py<PyAny>,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let kwargs = match params {
+        serde_json::Value::Null => PyDict::new(py),
+        serde_json::Value::Object(_) => json_to_py(py, params)
+            .and_then(|obj| obj.cast_into::<PyDict>().map_err(Into::into))
+            .map_err(|e| e.to_string())?,
+        _ => return Err("the tool's parameters must be an object".to_string()),
+    };
+    let result = func
+        .bind(py)
+        .call((), Some(&kwargs))
+        .map_err(|e| e.to_string())?;
+    py_to_json(result).map_err(|e| format!("the tool returned a value that isn't JSON-like: {e}"))
 }
 
 /// Converts a JSON value to the Python object `json.loads` would give.
@@ -832,6 +859,62 @@ impl PyKernel {
             .map_err(|e| PyValueError::new_err(format!("Failed to serialize receipt: {e}")))?;
         result.set_item("receipt", json_to_py(py, &receipt)?)?;
         Ok(result)
+    }
+
+    /// Registers the Python callable `func` as the host tool `name`
+    /// ([`Kernel::register_tool`]), so calls to it go through
+    /// [`Kernel::execute`] like any other tool: admitted, budgeted, decided
+    /// by policy, recorded, run, recorded again and answered with a receipt.
+    ///
+    /// `execute_tool(name, agent, action, params)` calls `func(**params)`.
+    /// What it returns must be JSON-like (what `json.dumps` accepts); an
+    /// exception it raises fails the call, and the failure is recorded.
+    /// Registering authorizes no one: the kernel's policy still has to allow
+    /// the tool (for example `security.allowed_tools`).
+    ///
+    /// The function runs in this process, with the GIL, on one of the
+    /// kernel's threads. A call that overruns the kernel's time limit is
+    /// answered as timed out, but Python code can't be interrupted, so the
+    /// function itself runs on until it returns.
+    ///
+    /// # Errors
+    ///
+    /// `TypeError` if `func` isn't callable; `ValueError` if `name` is empty,
+    /// names a built-in tool or is already registered.
+    fn register_tool(&self, py: Python<'_>, name: &str, func: Py<PyAny>) -> PyResult<()> {
+        self.ensure_initialized()?;
+        if !func.bind(py).is_callable() {
+            return Err(PyTypeError::new_err(format!(
+                "the tool '{name}' must be callable"
+            )));
+        }
+        let func = Arc::new(func);
+        let handler = FunctionHandler::new(name, move |request: &ToolRequest, _agent: &AgentId| {
+            let func = Arc::clone(&func);
+            let id = request.request_id;
+            let params = request
+                .parameters
+                .get("params")
+                .cloned()
+                .unwrap_or_else(|| request.parameters.clone());
+            Box::pin(async move {
+                let started = std::time::Instant::now();
+                let called = tokio::task::spawn_blocking(move || {
+                    Python::attach(|py| call_python_tool(py, &func, &params))
+                })
+                .await;
+                let elapsed = started.elapsed().as_millis() as u64;
+                match called {
+                    Ok(Ok(value)) => Ok(ToolResponse::success(id, value, elapsed)),
+                    Ok(Err(error)) => Ok(ToolResponse::failure(id, error, elapsed)),
+                    Err(e) => Err(HandlerError::ExecutionFailed(e.to_string())),
+                }
+            }) as HandlerFuture
+        });
+        let kernel = Arc::clone(&self.kernel);
+        self.runtime
+            .block_on(kernel.register_tool(handler))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// The kernel's tools: built-ins, registered host handlers and loaded

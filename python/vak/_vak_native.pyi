@@ -8,7 +8,7 @@ for Python users.
 Auto-generated from Rust source: src/python.rs
 """
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 
 __version__: str
@@ -315,6 +315,18 @@ class Kernel:
 
     def list_tools(self) -> List[str]:
         """The kernel's tools: built-ins, host handlers and loaded skills."""
+        ...
+
+    def register_tool(self, name: str, func: Callable[..., Any]) -> None:
+        """Register ``func`` as the host tool ``name``. ``execute_tool``
+        calls it as ``func(**params)``; it must return something JSON-like,
+        and an exception it raises fails the call. Registering authorizes
+        no one to call it.
+
+        Raises:
+            TypeError: ``func`` isn't callable.
+            ValueError: ``name`` is empty, a built-in tool's or taken.
+        """
         ...
 
     def list_skills(self) -> List[str]:
