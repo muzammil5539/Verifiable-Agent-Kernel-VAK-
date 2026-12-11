@@ -378,14 +378,14 @@ For memory analysis in long-running deployments:
 ```bash
 # Use Valgrind/DHAT for detailed heap profiling
 valgrind --tool=dhat target/release/your_app
-
-# Monitor via Prometheus metrics
-curl http://localhost:8080/metrics | grep vak_memory
 ```
 
 ---
 
 ## Resource Sizing
+
+These figures are rough starting points, not measurements of VAK 0.4.0.
+Measure your own workload before you size for production.
 
 ### CPU Sizing
 
@@ -414,35 +414,18 @@ Example: 50 agents with 10 WASM slots = 50 + 250 + 40 + 50 = **390 MB** minimum
 
 ## Production Performance Monitoring
 
-### Key Metrics to Watch
+VAK doesn't export metrics yet: nothing in it serves `/metrics`. Measure from
+the host application, around `Kernel::execute`, or from outside the process.
+For a count of what the kernel decided, `vak audit verify --log <file>`
+prints the number of decisions, allowed calls, refusals and outcomes.
 
-| Metric | Threshold | Action |
+| Watch | Threshold | Action |
 |--------|-----------|--------|
-| `vak_requests_total` rate | Baseline dependent | Scale if increasing |
-| Policy evaluation p99 | > 10 ms | Review policy rules |
-| WASM execution p99 | > 100 ms | Optimize skills |
-| `vak_active_agents` | > 80% of max | Increase limit |
+| Policy decision time, p99 | > 10 ms | Review policy rules |
+| WASM execution time, p99 | > 100 ms | Optimize skills |
+| Active agents | > 80% of `max_concurrent_agents` | Raise the limit |
 | Memory usage | > 80% of limit | Scale up or optimize |
 | CPU usage | > 70% sustained | Scale out |
-
-### Prometheus Alert Examples
-
-```yaml
-groups:
-  - name: vak-performance
-    rules:
-      - alert: HighPolicyLatency
-        expr: histogram_quantile(0.99, vak_policy_eval_duration_seconds_bucket) > 0.01
-        for: 5m
-        annotations:
-          summary: "Policy evaluation p99 latency above 10ms"
-
-      - alert: HighAgentUtilization
-        expr: vak_active_agents / vak_max_agents > 0.8
-        for: 10m
-        annotations:
-          summary: "Agent utilization above 80%"
-```
 
 ---
 

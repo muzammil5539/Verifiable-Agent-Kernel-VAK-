@@ -460,7 +460,7 @@ mypy --strict your_script.py
 **Solution**:
 - Unregister agents when no longer needed
 - Prune old audit log entries with rotation
-- Monitor memory with Prometheus metrics
+- Watch the process's memory with your platform's tools (VAK exports no metrics yet)
 - Profile with the provided tooling:
   ```bash
   make perf

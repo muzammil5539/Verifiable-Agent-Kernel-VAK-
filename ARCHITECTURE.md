@@ -494,9 +494,12 @@ Adapters for external agent frameworks.
 
 **Location:** `src/dashboard/`
 
-HTTP-based observability endpoints.
+Request handlers and collectors for observability. Nothing in VAK listens on
+a port or feeds these from the kernel yet: a host application that wants a
+dashboard or `/metrics` has to serve `DashboardServer::handle_request` itself
+and record into the collectors.
 
-| Component | File | Endpoint | Description |
+| Component | File | Path | Description |
 |-----------|------|----------|-------------|
 | `DashboardServer` | `server.rs` | `/dashboard` | Web UI |
 | `MetricsCollector` | `metrics.rs` | `/metrics` | Prometheus-format metrics |

@@ -290,12 +290,10 @@ grype vak:latest
 
 ### Network Policies
 
-The Helm chart includes a NetworkPolicy that restricts traffic:
-
-```yaml
-networkPolicy:
-  enabled: true
-```
+VAK opens no ports: `vak mcp` talks over stdio, and the library runs inside
+your process. Restrict the host process's network access with your
+platform's own controls (a container network, a firewall, a Kubernetes
+NetworkPolicy for the pod it runs in).
 
 ### Recommended Egress Rules
 
