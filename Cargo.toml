@@ -47,7 +47,7 @@ ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 rand = "0.8"
 
 # Database (Issue #4)
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 
 # WASM runtime. Default features are off, so only what VAK uses is compiled
 # in: Cranelift, never Winch, and no component model, GC, threads or stack

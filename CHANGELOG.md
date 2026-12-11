@@ -201,6 +201,9 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
   `CustomHandlerRegistry::{register_arc, register_new}`.
 
 ### Changed
+- rusqlite 0.44 (was 0.32), for RUSTSEC-2026-0459 in the bundled SQLite. Its
+  `fallible_uint` feature keeps `u64` columns, which now error above `i64::MAX`
+  rather than wrapping.
 - **Breaking:** Wasmtime 51.0.1 (was 49.0.2), for RUSTSEC-2026-0633 to 0648, which
   have no patched 49.x release. The minimum supported Rust is now 1.97 (ADR 0010).
 - **Breaking:** the `vak` Python package is 1.0.0 (was 0.1.0), for the methods removed
