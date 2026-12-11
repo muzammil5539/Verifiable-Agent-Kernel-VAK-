@@ -153,12 +153,16 @@ VAK Kernel (src/)
 4. PRs require at least 1 approval before merging.
 5. Squash or rebase commits for a clean history.
 
+## Conduct
+
+Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Security
 
 - Run `cargo audit` if you change dependencies.
 - Run `cargo deny check` to verify license compliance.
 - Never commit secrets, API keys, or credentials.
-- Report security vulnerabilities via the issue tracker (private disclosure preferred).
+- Report security vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
 
 ## WASM Skills
 
