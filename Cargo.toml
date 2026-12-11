@@ -9,14 +9,15 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.0.0"
+version = "0.4.0"
 edition = "2021"
 # The highest minimum among dependencies: Wasmtime 51 needs 1.97.
 rust-version = "1.97"
-authors = ["VAK Team"]
+authors = ["Muzammil Nawaz Khan"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/vak-project/verifiable-agent-kernel"
-description = "Verifiable Agent Kernel - A secure, auditable AI agent execution environment"
+repository = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-"
+homepage = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-"
+description = "Verifiable Agent Kernel: policy-checked, audit-logged, receipted tool calls for AI agents"
 keywords = ["ai", "agents", "kernel", "verification", "security"]
 categories = ["development-tools", "asynchronous"]
 
@@ -126,6 +127,25 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+documentation = "https://docs.rs/vak"
+readme = "README.md"
+# What `cargo package` ships to crates.io: the library, its examples, the
+# policies its docs and tests point to, and the license texts.
+include = [
+    "/src/**",
+    "/examples/*.rs",
+    "/policies/**",
+    "/benches/**",
+    "/tests/**",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+]
 
 [lib]
 crate-type = ["rlib"]

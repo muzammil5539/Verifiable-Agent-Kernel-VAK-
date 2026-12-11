@@ -4,13 +4,13 @@ build-backend = "maturin"
 
 [project]
 name = "vak"
-version = "1.0.0"
+version = "0.4.0"
 description = "Verifiable Agent Kernel - Secure, policy-enforced AI agent execution with audit logging"
 readme = "README.md"
 license = {text = "MIT OR Apache-2.0"}
 requires-python = ">=3.9"
 authors = [
-    {name = "VAK Team", email = "team@vak-project.dev"}
+    {name = "Muzammil Nawaz Khan"}
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -40,10 +40,10 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/vak-project/verifiable-agent-kernel"
-Documentation = "https://docs.vak-project.dev"
-Repository = "https://github.com/vak-project/verifiable-agent-kernel"
-Issues = "https://github.com/vak-project/verifiable-agent-kernel/issues"
+Homepage = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-"
+Documentation = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/docs/python-sdk.md"
+Repository = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-"
+Issues = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/issues"
 
 [tool.maturin]
 # Build settings. `pyo3/extension-module` is set here rather than in

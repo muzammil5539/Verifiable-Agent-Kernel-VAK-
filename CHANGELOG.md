@@ -11,6 +11,14 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 `docs/adr/0002-reference-monitor-core-with-ports-and-transparency-log.md` and
 `docs/adr/0003-admit-budget-record-outcome-pipeline-stages.md` for the decision records.
 
+### Changed
+- **Version 0.4.0, the first public release line.** The crate and the Python SDK
+  were labelled 1.0.0, which promised a stability parts of VAK don't have yet.
+- **Package metadata points to the real repository** and names the author;
+  `cargo package` ships only the library, examples, policies, tests and licenses.
+- **License files.** `LICENSE-MIT` and `LICENSE-APACHE` hold the dual license
+  the crate always declared; the skill crates are dual-licensed to match.
+
 ### Added
 - The five WASM skills ship for real.
   - **`make skills`** builds the crates under `.github/skills/` and packages each one
@@ -700,7 +708,12 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 - `src/prelude.rs`, which was never compiled (`lib.rs` defines `prelude` inline) and
   referenced types that don't exist.
 
-## [1.0.0] - 2026-02-13
+<!-- The four versions below were internal milestones. None was tagged or
+published, and their numbers say nothing about stability: the first public
+release is 0.4.0, the next number after them below 1.0, because parts of VAK
+are still unsound (see README, Status). -->
+
+## [1.0.0] - 2026-02-13 (internal, never released)
 
 ### Added
 - **v1.0 Milestone**: Production-ready release with full documentation
@@ -719,7 +732,7 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 - Updated `.github/skills/README.md` version reference to v1.0
 - Updated `examples/CODE_AUDITOR_README.md` status to v1.0
 
-## [0.3.0] - 2026-02-13
+## [0.3.0] - 2026-02-13 (internal, never released)
 
 ### Added
 - **v0.3 Milestone**: Full test coverage infrastructure, CI/CD pipeline, infrastructure tooling
@@ -739,7 +752,7 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 - Enhanced `security.yml` workflow with dependency freshness, WASM integrity, and summary jobs
 - Updated project structure documentation to include `scripts/`, `Makefile`, and `tarpaulin.toml`
 
-## [0.2.0] - 2026-02-13
+## [0.2.0] - 2026-02-13 (internal, never released)
 
 ### Added
 - **v0.2 Milestone**: Python SDK stable, ecosystem integrations complete
@@ -772,7 +785,7 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 - Improved working memory token estimation with code-aware heuristics (Issue #15)
 - Input sanitization guide for skill developers (Issue #14)
 
-## [0.1.0] - 2026-02-10
+## [0.1.0] - 2026-02-10 (internal, never released)
 
 ### Added
 - **Core Kernel**: Agent lifecycle management, tool dispatch, async pipeline
@@ -799,8 +812,4 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 - Per-agent rate limiting with token bucket algorithm (SEC-005)
 - Unsafe Rust audit with documented SAFETY comments (SEC-003)
 
-[Unreleased]: https://github.com/vak-project/verifiable-agent-kernel/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/vak-project/verifiable-agent-kernel/compare/v0.3.0...v1.0.0
-[0.3.0]: https://github.com/vak-project/verifiable-agent-kernel/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/vak-project/verifiable-agent-kernel/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/vak-project/verifiable-agent-kernel/releases/tag/v0.1.0
+[Unreleased]: https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/commits/main
