@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Python: `VakKernel.register_tool(name, func)` registers a Python function as a kernel tool, and `VakKernel.guard(agent_id)` wraps one so every call goes through policy, budget and the audit log. A refused call never runs the function. `guard` keeps the function's name, docstring and signature, so framework tool decorators read the same schema.
+- Examples for LangGraph, the OpenAI Agents SDK and the Claude Agent SDK in `examples/integrations/`, and a docs page, [Agent frameworks](docs/integrations.md). Each runs without an API key.
+
+### Fixed
+
+- Python: two `execute_tool` calls at once (LangGraph runs a turn's tool calls on separate threads) failed with "Already borrowed". They now share the kernel.
+
 ### Security
 
 - MCP: the agent is bound to the server instead of taken from each tool call. Before, a client could send a new `agent_id` to get a fresh budget, drop its information-flow label and split its audit trail. `vak mcp` takes `--agent NAME` (default `anonymous`), and `create_vak_mcp_server_for_agent` does the same in the library. A call that sends a different `agent_id` is refused before policy or a skill sees it; naming the bound agent, by name or UUID, still works. `agent_id` is gone from the tools' input schemas.
