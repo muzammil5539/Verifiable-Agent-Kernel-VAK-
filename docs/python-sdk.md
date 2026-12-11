@@ -31,17 +31,18 @@ git clone https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-.git
 cd Verifiable-Agent-Kernel-VAK-
 
 # Build and install in development mode
-maturin develop --features python
+maturin develop
 
 # Verify
 python -c "from vak import VakKernel; print(VakKernel())"
 ```
 
-### From PyPI (when published)
+### From PyPI
 
-```bash
-pip install vak
-```
+Not published yet. The `vak` name on PyPI belongs to an unrelated project, so
+the SDK will be published under another distribution name; `import vak` stays
+the same. Until then, install from source as above or from a wheel attached to
+a GitHub release.
 
 ---
 
@@ -593,8 +594,8 @@ cargo test --features python
 ## Building for Release
 
 ```bash
-# Build optimised wheel
-maturin build --release --features python
+# Build an optimised abi3 wheel (one wheel for Python 3.9 and up)
+maturin build --release
 
 # The wheel is in target/wheels/
 pip install target/wheels/vak-*.whl

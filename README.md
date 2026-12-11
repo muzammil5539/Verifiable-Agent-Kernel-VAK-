@@ -57,7 +57,7 @@ Features outside the core are opt-in: `reasoner`, `swarm`, `integrations`, `dash
 
 The `vak` command line tool runs calls through the kernel, verifies audit logs and receipts, and serves the MCP server: `cargo install --path cli`. See [cli/README.md](cli/README.md).
 
-The Python SDK is built with maturin: `pip install -e ./python`. See [docs/python-sdk.md](docs/python-sdk.md).
+The Python SDK is built with maturin: `pip install maturin && maturin develop`. See [docs/python-sdk.md](docs/python-sdk.md).
 
 ## Try it
 
@@ -145,7 +145,7 @@ cargo build -p calculator --target wasm32-unknown-unknown --release
 - [docs/architecture-v2.md](docs/architecture-v2.md): audit of claims against code, and the migration plan
 - [docs/adr/](docs/adr/): decision records
 - [docs/python-sdk.md](docs/python-sdk.md), [docs/production-deployment.md](docs/production-deployment.md), [docs/security-hardening.md](docs/security-hardening.md), [docs/performance-tuning.md](docs/performance-tuning.md), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/migration-guide.md](docs/migration-guide.md)
-- [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [TODO.md](TODO.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [TODO.md](TODO.md), [docs/releasing.md](docs/releasing.md)
 
 ## Development
 
