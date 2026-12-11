@@ -298,3 +298,9 @@ mod tests {
         assert!(patch < 1000, "Patch version should be reasonable");
     }
 }
+
+/// The README's code examples, compiled and run as doctests so the quick
+/// start can't drift from the API again (TODO.md, P2).
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

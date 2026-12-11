@@ -302,14 +302,9 @@ request path. In order of leverage:
       it as a design sketch so it stops standing in as proof the kernel is usable
       for real work.
 
-- [ ] **README quick-start does not compile.** `Kernel::create_session()`,
-      `KernelConfig::with_policy_path()`, `kernel.audit_logger()`, and
-      `get_audit_trail()` are all called in the README's first example; none
-      exist. Rewrite the example against the current API (`policy.policy_paths`,
-      `get_audit_log()`), and consider adding the example as a doctest so this
-      can't drift silently again — it's the same failure mode as the
-      integration-test build break.
-
+- [x] **README quick-start does not compile.** The example now uses the current
+      API (`Kernel::new`, `get_audit_log()`), and `src/lib.rs` includes the README
+      as doctests (`ReadmeDoctests`), so `cargo test --doc` compiles and runs it.
 ---
 
 ## P3 — Process, so this doesn't happen again
