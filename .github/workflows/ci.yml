@@ -329,7 +329,9 @@ jobs:
           key: ${{ runner.os }}-bench-${{ hashFiles('**/Cargo.toml') }}
 
       - name: Run benchmarks
-        run: cargo bench --bench kernel_benchmarks -- --output-format bencher | tee benchmark-results.txt
+        run: |
+          cargo bench --bench kernel_benchmarks -- --output-format bencher | tee benchmark-results.txt
+          cargo bench --bench overhead -- --output-format bencher | tee -a benchmark-results.txt
 
       - name: Upload benchmark results
         uses: actions/upload-artifact@v4
