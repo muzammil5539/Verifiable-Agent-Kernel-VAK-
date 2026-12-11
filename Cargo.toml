@@ -265,6 +265,10 @@ harness = false
 name = "audit_benchmarks"
 harness = false
 
+[[bench]]
+name = "overhead"
+harness = false
+
 # Build profiles
 [profile.dev]
 opt-level = 0
