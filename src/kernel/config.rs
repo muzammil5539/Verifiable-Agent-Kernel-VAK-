@@ -127,6 +127,9 @@ impl KernelConfig {
     /// - `max_concurrent_agents` is 0
     /// - `max_execution_time` is 0
     /// - `policy.format` is `cedar` in a build without the `cedar` feature
+    /// - `policy.datalog` or `policy.prompt_injection` is set in a build
+    ///   without the `reasoner` feature, or `policy.prompt_injection` has a
+    ///   threshold outside `0.0..=1.0` or a `max_input_length` of 0
     /// - a `policy.min_assurance` tool pattern is malformed, or requires
     ///   `experimental`
     pub fn validate(&self) -> Result<(), KernelError> {
@@ -144,6 +147,30 @@ impl KernelConfig {
             .map_err(|message| KernelError::InvalidConfiguration {
                 message: format!("policy.labels: {message}"),
             })?;
+
+        if let Some(settings) = &self.policy.prompt_injection {
+            settings
+                .validate()
+                .map_err(|message| KernelError::InvalidConfiguration {
+                    message: format!("policy.prompt_injection: {message}"),
+                })?;
+        }
+
+        for (key, on) in [
+            ("policy.datalog", self.policy.datalog),
+            (
+                "policy.prompt_injection",
+                self.policy.prompt_injection.is_some(),
+            ),
+        ] {
+            if on && !cfg!(feature = "reasoner") {
+                return Err(KernelError::InvalidConfiguration {
+                    message: format!(
+                        "{key} is set, but this build of vak lacks the `reasoner` feature"
+                    ),
+                });
+            }
+        }
 
         if self.policy.format == PolicyFormat::Cedar && !cfg!(feature = "cedar") {
             return Err(KernelError::InvalidConfiguration {
@@ -671,6 +698,105 @@ pub struct PolicyConfig {
     /// says. See `docs/adr/0018`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub constitution: bool,
+
+    /// Run the built-in Datalog safety rules as a guard
+    /// (`reasoner::DatalogGuard`, assurance `enforced`), after the
+    /// constitution. It denies what its rules forbid and otherwise abstains,
+    /// so it never satisfies a `min_assurance` floor. Needs the `reasoner`
+    /// feature. Off by default. This holds whatever `enabled` says. See
+    /// `docs/adr/0020` and `docs/adr/0021`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub datalog: bool,
+
+    /// Run the prompt-injection detector as a guard
+    /// (`reasoner::PromptInjectionGuard`, assurance `heuristic`), after the
+    /// enforced guards. It denies at block level, escalates at review level
+    /// and otherwise abstains. Needs the `reasoner` feature. Unset (off) by
+    /// default. This holds whatever `enabled` says. See `docs/adr/0019` and
+    /// `docs/adr/0021`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_injection: Option<PromptInjectionSettings>,
+}
+
+/// `policy.prompt_injection`: how the prompt-injection guard is set up.
+///
+/// The core can't name the detector's own configuration type, which lives in
+/// the feature-gated `reasoner` module, so this mirrors the parts of it an
+/// operator should set. Patterns and heuristics are always on: a guard that
+/// checks nothing only looks like a check. See `docs/adr/0021`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptInjectionSettings {
+    /// Risk (0.0 to 1.0) at or over which a call is escalated, which the
+    /// kernel refuses.
+    #[serde(default = "default_injection_risk_threshold")]
+    pub risk_threshold: f64,
+
+    /// Risk (0.0 to 1.0) at or over which a call is denied.
+    #[serde(default = "default_injection_block_threshold")]
+    pub block_threshold: f64,
+
+    /// Regexes for text that is never an injection. A span matching one
+    /// exempts only the detector matches it wholly contains.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowlist_patterns: Vec<String>,
+
+    /// Extra regexes to detect, on top of the built-in ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_patterns: Vec<String>,
+
+    /// The most argument text, in bytes, the detector reads. Arguments with
+    /// more text are denied, since the rest would go unchecked.
+    #[serde(default = "default_injection_max_input_length")]
+    pub max_input_length: usize,
+}
+
+fn default_injection_risk_threshold() -> f64 {
+    0.5
+}
+
+fn default_injection_block_threshold() -> f64 {
+    0.8
+}
+
+fn default_injection_max_input_length() -> usize {
+    100_000
+}
+
+impl Default for PromptInjectionSettings {
+    fn default() -> Self {
+        Self {
+            risk_threshold: default_injection_risk_threshold(),
+            block_threshold: default_injection_block_threshold(),
+            allowlist_patterns: Vec::new(),
+            custom_patterns: Vec::new(),
+            max_input_length: default_injection_max_input_length(),
+        }
+    }
+}
+
+impl PromptInjectionSettings {
+    /// Checks the settings, without compiling the patterns (the guard does
+    /// that when the kernel is built).
+    ///
+    /// # Errors
+    ///
+    /// A message if a threshold isn't a number in `0.0..=1.0` or
+    /// `max_input_length` is 0.
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, value) in [
+            ("risk_threshold", self.risk_threshold),
+            ("block_threshold", self.block_threshold),
+        ] {
+            if !(0.0..=1.0).contains(&value) {
+                return Err(format!("{name} must be between 0.0 and 1.0, not {value}"));
+            }
+        }
+        if self.max_input_length == 0 {
+            return Err("max_input_length must be greater than 0".to_string());
+        }
+        Ok(())
+    }
 }
 
 fn default_cache_ttl() -> u64 {
@@ -690,6 +816,8 @@ impl Default for PolicyConfig {
             min_assurance: BTreeMap::new(),
             labels: LabelConfig::default(),
             constitution: false,
+            datalog: false,
+            prompt_injection: None,
         }
     }
 }
@@ -776,6 +904,35 @@ impl Default for ResourceConfig {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn prompt_injection_settings_are_checked() {
+        let mut config = KernelConfig::default();
+        config.policy.prompt_injection = Some(PromptInjectionSettings {
+            max_input_length: 0,
+            ..PromptInjectionSettings::default()
+        });
+        assert!(config.validate().is_err());
+        config.policy.prompt_injection = Some(PromptInjectionSettings {
+            risk_threshold: -0.1,
+            ..PromptInjectionSettings::default()
+        });
+        assert!(config.validate().is_err());
+    }
+
+    #[cfg(not(feature = "reasoner"))]
+    #[test]
+    fn reasoner_guards_need_the_reasoner_feature() {
+        let mut config = KernelConfig::default();
+        config.policy.datalog = true;
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("policy.datalog"), "{err}");
+
+        let mut config = KernelConfig::default();
+        config.policy.prompt_injection = Some(PromptInjectionSettings::default());
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("reasoner"), "{err}");
+    }
     use super::*;
 
     #[test]

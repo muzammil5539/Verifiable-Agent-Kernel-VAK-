@@ -398,6 +398,54 @@ impl KernelBuilder {
         self
     }
 
+    /// The guards `policy.datalog` and `policy.prompt_injection` turn on,
+    /// in that order.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidConfiguration` if the prompt-injection detector refuses its
+    /// settings (an invalid regex, say). A guard asked for is never dropped.
+    #[cfg(feature = "reasoner")]
+    fn reasoner_guards(config: &KernelConfig) -> Result<Vec<Arc<dyn Guard>>, KernelError> {
+        use crate::reasoner::{DatalogGuard, DetectorConfig, PromptInjectionGuard};
+
+        let mut guards: Vec<Arc<dyn Guard>> = Vec::new();
+        if config.policy.datalog {
+            guards.push(Arc::new(DatalogGuard::default_rules()));
+        }
+        if let Some(settings) = &config.policy.prompt_injection {
+            let detector = DetectorConfig {
+                risk_threshold: settings.risk_threshold,
+                block_threshold: settings.block_threshold,
+                allowlist_patterns: settings.allowlist_patterns.clone(),
+                custom_patterns: settings.custom_patterns.clone(),
+                max_input_length: settings.max_input_length,
+                ..DetectorConfig::default()
+            };
+            let guard = PromptInjectionGuard::new(detector).map_err(|e| {
+                KernelError::InvalidConfiguration {
+                    message: format!("policy.prompt_injection: {e}"),
+                }
+            })?;
+            guards.push(Arc::new(guard));
+        }
+        Ok(guards)
+    }
+
+    /// Without `reasoner` there are no reasoner guards to add.
+    /// `KernelConfig::validate` has already refused a configuration that
+    /// asks for one, so this refuses it again only as a backstop.
+    #[cfg(not(feature = "reasoner"))]
+    fn reasoner_guards(config: &KernelConfig) -> Result<Vec<Arc<dyn Guard>>, KernelError> {
+        if config.policy.datalog || config.policy.prompt_injection.is_some() {
+            return Err(KernelError::InvalidConfiguration {
+                message: "policy.datalog and policy.prompt_injection need the `reasoner` feature"
+                    .to_string(),
+            });
+        }
+        Ok(Vec::new())
+    }
+
     /// Builds the kernel.
     ///
     /// # Errors
@@ -429,15 +477,17 @@ impl KernelBuilder {
         let policy = pdp::Blocklist::wrap(config.security.blocked_tools.clone(), policy);
         info!(policy = policy.name(), "Policy decision point ready");
 
-        // With `policy.constitution`, the default safety constitution runs
-        // first, before any guard the embedder added (ADR 0018).
-        let mut added = self.guards;
+        // Guards turned on by configuration run before any guard the
+        // embedder added: the constitution first (ADR 0018), then the
+        // Datalog rules (ADR 0020), both enforced, then the heuristic
+        // prompt-injection detector (ADR 0019). See ADR 0021.
+        let mut configured: Vec<Arc<dyn Guard>> = Vec::new();
         if config.policy.constitution {
-            added.insert(
-                0,
-                Arc::new(ConstitutionGuard::default_safety()) as Arc<dyn Guard>,
-            );
+            configured.push(Arc::new(ConstitutionGuard::default_safety()));
         }
+        configured.extend(Self::reasoner_guards(&config)?);
+        let mut added = configured;
+        added.extend(self.guards);
 
         // Each guard's name and level are read once, here, so every verdict
         // is recorded under what the guard declared when it was added.
