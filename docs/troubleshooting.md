@@ -488,4 +488,4 @@ If your issue isn't covered here:
 - [Security Hardening Guide](security-hardening.md) -- Security configuration
 - [Performance Tuning Guide](performance-tuning.md) -- Optimization
 - [Migration Guide](migration-guide.md) -- Upgrading between releases
-- [API Reference](../API.md) -- Complete API reference
+- [API Reference](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/API.md) -- Complete API reference

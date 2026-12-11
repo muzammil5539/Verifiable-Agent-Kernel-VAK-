@@ -470,5 +470,5 @@ For data residency requirements:
 - [Production Deployment Guide](production-deployment.md) -- Deployment procedures
 - [Performance Tuning Guide](performance-tuning.md) -- Optimization
 - [Troubleshooting Guide](troubleshooting.md) -- Common issues
-- [Architecture Documentation](../ARCHITECTURE.md) -- Security architecture details
-- [API Reference](../API.md) -- Security-related APIs
+- [Architecture Documentation](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/ARCHITECTURE.md) -- Security architecture details
+- [API Reference](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/API.md) -- Security-related APIs

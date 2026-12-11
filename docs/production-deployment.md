@@ -91,10 +91,10 @@ Back up the audit secret key separately, and keep it as private as any signing k
 
 ## Upgrading
 
-Read [CHANGELOG.md](../CHANGELOG.md) for the version you're moving to, then rebuild against the new crate, wheel or image. Run `vak audit verify` on the existing log with the new binary before you put it back into service.
+Read [CHANGELOG.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/CHANGELOG.md) for the version you're moving to, then rebuild against the new crate, wheel or image. Run `vak audit verify` on the existing log with the new binary before you put it back into service.
 
 ## Further reading
 
-- [cli/README.md](../cli/README.md): every `vak` command and its exit codes
+- [cli/README.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/cli/README.md): every `vak` command and its exit codes
 - [Security hardening](security-hardening.md), [Performance tuning](performance-tuning.md), [Troubleshooting](troubleshooting.md)
-- [ARCHITECTURE.md](../ARCHITECTURE.md), [API.md](../API.md)
+- [ARCHITECTURE.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/ARCHITECTURE.md), [API.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/API.md)

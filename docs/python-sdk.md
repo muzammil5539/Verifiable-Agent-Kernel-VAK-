@@ -638,11 +638,11 @@ VAK/
 
 ## Further Reading
 
-- [Main README](../README.md) -- Full project documentation
-- [Architecture Documentation](../ARCHITECTURE.md) -- System design and module reference
-- [API Reference](../API.md) -- Complete API reference (Rust & Python)
+- [Main README](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/README.md) -- Full project documentation
+- [Architecture Documentation](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/ARCHITECTURE.md) -- System design and module reference
+- [API Reference](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/API.md) -- Complete API reference (Rust & Python)
 - [Production Deployment Guide](production-deployment.md) -- embedding, `vak mcp` and Docker
 - [Troubleshooting Guide](troubleshooting.md) -- Common issues and solutions
-- [CONTRIBUTING.md](../CONTRIBUTING.md) -- Contribution guidelines
-- [CHANGELOG.md](../CHANGELOG.md) -- Version history
-- [examples/](../examples/) -- Usage examples (Rust and Python)
+- [CONTRIBUTING.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/CONTRIBUTING.md) -- Contribution guidelines
+- [CHANGELOG.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/CHANGELOG.md) -- Version history
+- [examples/](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/tree/main/examples) -- Usage examples (Rust and Python)

@@ -434,4 +434,4 @@ prints the number of decisions, allowed calls, refusals and outcomes.
 - [Production Deployment Guide](production-deployment.md) -- Deployment and scaling
 - [Security Hardening Guide](security-hardening.md) -- Security without sacrificing performance
 - [Troubleshooting Guide](troubleshooting.md) -- Diagnosing performance issues
-- [Architecture Documentation](../ARCHITECTURE.md) -- System design details
+- [Architecture Documentation](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/ARCHITECTURE.md) -- System design details
