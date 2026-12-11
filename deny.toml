@@ -27,6 +27,9 @@ yanked = "warn"
 # Ignore specific advisories (with justification)
 ignore = [
     # Example: "RUSTSEC-2020-0001", # Reason for ignoring
+    # chrono is unmaintained; no vulnerability is published against it. It is
+    # used in 24 modules, so replacing it is tracked in TODO.md (P3).
+    "RUSTSEC-2026-0543",
 ]
 
 # ============================================================================

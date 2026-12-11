@@ -307,6 +307,11 @@ request path. In order of leverage:
 
 ## P3 — Process, so this doesn't happen again
 
+- [ ] **Replace `chrono`.** RUSTSEC-2026-0543 marks it unmaintained (no known
+      vulnerability). `deny.toml` ignores the advisory for now; 24 modules use
+      it, mostly for timestamps, so `time` or `jiff` would do. Drop the ignore
+      once it's gone.
+
 - [ ] **Wire `cargo test` and `cargo clippy --all-targets --all-features` into
       a CI gate that actually blocks merges.** The integration-test build
       break (P0-severity, now fixed) survived thirteen sprints of "complete"
