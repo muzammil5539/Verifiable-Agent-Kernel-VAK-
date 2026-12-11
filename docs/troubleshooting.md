@@ -14,7 +14,7 @@
 - [Audit Log Issues](#audit-log-issues)
 - [Memory System Issues](#memory-system-issues)
 - [Python SDK Issues](#python-sdk-issues)
-- [Docker and Kubernetes Issues](#docker-and-kubernetes-issues)
+- [Docker Issues](#docker-issues)
 - [Performance Issues](#performance-issues)
 - [Getting Help](#getting-help)
 
@@ -31,31 +31,25 @@ RUST_LOG=vak=debug cargo run
 # Module-specific debug
 RUST_LOG=vak::policy=debug,vak::audit=trace cargo run
 
+# The vak command logs to stderr when RUST_LOG is set
+RUST_LOG=vak=debug vak check calculator '{}'
+
 # In Docker
-docker run -e RUST_LOG=vak=debug vak/kernel
+docker run --rm -e RUST_LOG=vak=debug vak check calculator '{}'
 ```
 
-### Health Check
+### Check a Decision Without Running Anything
+
+VAK has no HTTP server, so there is no health endpoint to probe. Ask the kernel directly:
 
 ```bash
-# HTTP health endpoint
-curl -v http://localhost:8080/health
-
-# Readiness check
-curl -v http://localhost:8080/ready
-
-# Metrics endpoint
-curl http://localhost:8080/metrics
+vak check -c vak.yaml calculator '{"operation":"add","operands":[1,2]}'   # exit 0 allowed, 3 refused
 ```
 
-### Audit Chain Verification
+### Audit Log Verification
 
-```python
-from vak import VakKernel
-
-kernel = VakKernel.default()
-is_valid = kernel.verify_audit_chain()
-print(f"Audit chain valid: {is_valid}")
+```bash
+vak audit verify --log audit.jsonl      # exit 0 if every entry verifies, 5 if not
 ```
 
 ---
@@ -413,72 +407,19 @@ mypy --strict your_script.py
 
 ---
 
-## Docker and Kubernetes Issues
+## Docker Issues
 
-### Container fails health check
+### The container exits at once
 
-**Cause**: Application not ready or port misconfigured.
+**Cause**: `vak mcp`, the image's default command, reads MCP messages from stdin and exits when stdin closes.
 
-**Solution**:
-1. Check container logs:
-   ```bash
-   docker logs vak
-   kubectl logs -n vak deploy/vak
-   ```
-2. Verify the health endpoint responds:
-   ```bash
-   kubectl exec -n vak deploy/vak -- curl -s http://localhost:8080/health
-   ```
-3. Check that port 8080 is exposed and not blocked
-4. Increase `start_period` if the application needs more time to initialize
+**Solution**: Run it with `-i` (`docker run -i --rm vak`) so stdin stays open, or let your MCP client start it. For a one-off command, pass it after the image name: `docker run --rm vak check calculator '{}'`.
 
-### OOMKilled in Kubernetes
+### The audit log is gone after the container stops
 
-**Cause**: Memory usage exceeded the container's memory limit.
+**Cause**: The log was in memory, or inside the container's own filesystem.
 
-**Solution**:
-- Increase memory limits:
-  ```yaml
-  resources:
-    limits:
-      memory: 4Gi
-  ```
-- Reduce `maxConcurrentAgents` to lower memory usage
-- Profile memory usage with the performance tools (see [Performance Tuning Guide](performance-tuning.md))
-
-### Pod stuck in `CrashLoopBackOff`
-
-**Cause**: Application is crashing during startup.
-
-**Solution**:
-1. Check logs for the crash reason:
-   ```bash
-   kubectl logs -n vak deploy/vak --previous
-   ```
-2. Common causes:
-   - Missing configuration (policy path, audit path)
-   - Insufficient permissions on volumes
-   - Invalid Helm values
-3. Try running the container interactively:
-   ```bash
-   kubectl run vak-debug --image=vak/kernel:1.0.0 -n vak -it --rm -- /bin/bash
-   ```
-
-### Persistent volume not mounting
-
-**Cause**: Storage class unavailable or PVC binding issues.
-
-**Solution**:
-```bash
-# Check PVC status
-kubectl get pvc -n vak
-
-# Check events
-kubectl describe pvc -n vak
-
-# Ensure the storage class exists
-kubectl get storageclass
-```
+**Solution**: Mount a directory at `/data` and point the log there: `docker run -i --rm -v "$PWD/vak:/data" -e VAK_AUDIT__LOG_PATH=/data/audit.jsonl vak`. The container runs as the `vak` user, so the mounted directory must be writable by it.
 
 ---
 
@@ -546,5 +487,5 @@ If your issue isn't covered here:
 - [Production Deployment Guide](production-deployment.md) -- Deployment procedures
 - [Security Hardening Guide](security-hardening.md) -- Security configuration
 - [Performance Tuning Guide](performance-tuning.md) -- Optimization
-- [Migration Guide](migration-guide.md) -- Upgrading to v1.0
+- [Migration Guide](migration-guide.md) -- Upgrading between releases
 - [API Reference](../API.md) -- Complete API reference

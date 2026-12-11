@@ -256,49 +256,32 @@ receipt = kernel.export_audit_receipt()
 - Store signing keys in a dedicated secrets management system (Vault, AWS KMS, etc.)
 - Rotate keys periodically
 - Never embed keys in container images or source code
-- Use Kubernetes Secrets (encrypted at rest) or external secret operators
+- Mount keys into containers at run time from a secret store
 
 ---
 
 ## Container Security
 
-### Production Image
+The `Dockerfile` builds the `vak` binary into `debian:bookworm-slim`:
 
-The production Docker image follows security best practices:
+- **Non-root user**: runs as the system user `vak`, with `/data` as its working directory
+- **Two stages**: the Rust toolchain stays in the build stage; the image holds the binary, CA certificates and the example policies
+- **No open port**: `vak mcp` speaks over stdio, so the container needs no network listener
 
-- **Non-root user**: Runs as user `vak` (UID 1000)
-- **Minimal base image**: `debian:bookworm-slim`
-- **Dropped capabilities**: All Linux capabilities dropped
-- **No privilege escalation**: `allowPrivilegeEscalation: false`
-- **Multi-stage build**: Build tools not included in production image
+Run it with the least it needs:
 
-### Pod Security Context
-
-```yaml
-podSecurityContext:
-  runAsNonRoot: true
-  runAsUser: 1000
-  runAsGroup: 1000
-  fsGroup: 1000
-
-securityContext:
-  readOnlyRootFilesystem: false    # Audit logs require write access
-  allowPrivilegeEscalation: false
-  capabilities:
-    drop:
-      - ALL
+```bash
+docker run -i --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD/vak:/data" vak mcp -c /data/vak.yaml --key /data/audit.key
 ```
+
+Mount the audit key read-only from a secret store where you can, and keep it out of the image.
 
 ### Image Scanning
 
-Include container image scanning in your CI/CD pipeline:
-
 ```bash
-# Scan with Trivy
-trivy image vak/kernel:1.0.0
-
-# Scan with Grype
-grype vak/kernel:1.0.0
+trivy image vak:latest
+grype vak:latest
 ```
 
 ---
@@ -340,7 +323,7 @@ VAK includes a pluggable secrets management system with support for:
 ### Best Practices
 
 1. Never store secrets in policy files, source code, or container images
-2. Use Kubernetes Secrets with encryption at rest
+2. Keep secrets in a secret store that encrypts them at rest, and mount them at run time
 3. Consider external secret operators (External Secrets Operator, Vault Agent)
 4. Enable secret rotation where supported
 5. The kernel's built-in `SecretScrubber` automatically redacts sensitive data from memory and logs
@@ -378,7 +361,7 @@ cargo sbom > sbom.json
 
 ### Build Reproducibility
 
-Use the locked dependency versions in `Cargo.lock` for reproducible builds. The multi-stage Dockerfile ensures consistent build environments.
+Use the locked dependency versions in `Cargo.lock` for reproducible builds. The Dockerfile builds with `--locked`.
 
 ---
 

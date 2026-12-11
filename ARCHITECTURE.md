@@ -43,10 +43,7 @@
     - [Cryptographic Primitives](#cryptographic-primitives)
     - [Supply Chain](#supply-chain)
   - [Deployment Architecture](#deployment-architecture)
-    - [Single Instance](#single-instance)
-    - [Docker Deployment](#docker-deployment)
-    - [Kubernetes Deployment](#kubernetes-deployment)
-    - [Helm Chart Deployment](#helm-chart-deployment)
+    - [Docker](#docker)
     - [Environment Variables](#environment-variables)
   - [Directory Structure](#directory-structure)
   - [Further Reading](#further-reading)
@@ -747,96 +744,22 @@ Layer 7: Formal Verification    Z3 proofs for critical actions
 
 ## Deployment Architecture
 
-### Single Instance
+VAK is a library with no network server of its own. It runs inside your process: embedded in a Rust program, through the Python SDK, or as the `vak` binary (`cli/`), whose `vak mcp` command serves the kernel's MCP server over stdio to an MCP client that starts it. See [docs/production-deployment.md](docs/production-deployment.md) for configuration, audit keys and backups.
 
 ```
-┌──────────────────────────┐
-│     Rust Binary (vak)    │
-│  ┌────────────────────┐  │
-│  │    VAK Kernel      │  │
-│  │  + WASM Runtime    │  │
-│  │  + SQLite Audit    │  │
-│  │  + HTTP Dashboard  │  │
-│  └────────────────────┘  │
-└──────────────────────────┘
+┌──────────────────────────────────────────┐
+│ your agent process, or `vak mcp`         │
+│  ┌────────────────────────────────────┐  │
+│  │ Kernel: policy, guards, budget     │  │
+│  │ WASM sandbox (Wasmtime)            │  │
+│  │ audit log: memory / JSONL / SQLite │  │
+│  └────────────────────────────────────┘  │
+└──────────────────────────────────────────┘
 ```
 
-### Docker Deployment
+### Docker
 
-```yaml
-# docker-compose.yml provides:
-# - VAK service with resource limits
-# - Volume mounts for policies, audit logs, skills
-# - Health check endpoint
-# - Configurable via environment variables
-```
-
-### Kubernetes Deployment
-
-VAK includes Kustomize-based Kubernetes manifests in `k8s/base/`:
-
-```
-k8s/base/
-├── kustomization.yaml      # Kustomize orchestration
-├── namespace.yaml           # vak-system namespace
-├── configmap.yaml           # Environment variables
-├── serviceaccount.yaml      # RBAC service account
-├── deployment.yaml          # 2-replica deployment with probes
-├── service.yaml             # ClusterIP on port 8080
-├── pvc.yaml                 # 10Gi PVC for audit logs
-├── hpa.yaml                 # HPA (2-10 replicas, CPU/memory targets)
-├── pdb.yaml                 # PodDisruptionBudget (minAvailable: 1)
-└── networkpolicy.yaml       # Ingress/egress network rules
-```
-
-**Deploy with Kustomize:**
-```bash
-kubectl apply -k k8s/base/
-```
-
-**Features:**
-- Liveness, readiness, and startup probes on `/health`
-- Resource requests/limits (512Mi-2Gi RAM, 500m-2000m CPU)
-- Non-root security context (UID 1000, read-only root filesystem)
-- Prometheus metric annotations
-- HPA with scale-up/scale-down stabilization windows
-- NetworkPolicy restricting ingress to namespace and monitoring
-
-### Helm Chart Deployment
-
-VAK provides a Helm chart in `helm/vak/` for templated Kubernetes deployments:
-
-```
-helm/vak/
-├── Chart.yaml               # Chart metadata (v1.0.0)
-├── values.yaml              # Configurable defaults
-├── .helmignore              # Ignore patterns
-└── templates/
-    ├── _helpers.tpl          # Template helpers
-    ├── deployment.yaml       # Deployment with all probes and env
-    ├── service.yaml          # Service
-    ├── serviceaccount.yaml   # ServiceAccount
-    ├── configmap.yaml        # VAK configuration
-    ├── pvc.yaml              # Persistent storage
-    ├── hpa.yaml              # Autoscaling
-    ├── pdb.yaml              # Pod disruption budget
-    ├── networkpolicy.yaml    # Network isolation
-    └── ingress.yaml          # Optional ingress with TLS
-```
-
-**Deploy with Helm:**
-```bash
-helm install vak helm/vak/ --namespace vak-system --create-namespace
-```
-
-**Override values:**
-```bash
-helm install vak helm/vak/ \
-  --set replicaCount=3 \
-  --set autoscaling.enabled=true \
-  --set ingress.enabled=true \
-  --set ingress.hosts[0].host=vak.example.com
-```
+The `Dockerfile` builds the `vak` binary into a `debian:bookworm-slim` image that runs as a non-root user and starts `vak mcp`. Run it with `docker run -i`; it opens no port and has no health endpoint.
 
 ### Environment Variables
 
@@ -860,6 +783,7 @@ helm install vak helm/vak/ \
 
 ```
 VAK/
+├── cli/                          # The `vak` command line tool (crate vak-cli)
 ├── src/                          # Core Rust implementation
 │   ├── lib.rs                    # Crate root, module declarations, re-exports
 │   ├── prelude.rs                # Convenient imports (Kernel, VakRuntime, etc.)
@@ -951,10 +875,6 @@ VAK/
 ├── examples/                     # Usage examples (Rust + Python)
 ├── benches/                      # Criterion benchmarks
 ├── docs/                         # Additional documentation
-├── k8s/                          # Kubernetes manifests
-│   └── base/                     # Kustomize base (deployment, service, HPA, etc.)
-├── helm/                         # Helm charts
-│   └── vak/                      # VAK chart (Chart.yaml, values.yaml, templates/)
 ├── instructions/                 # Agent instruction files (YAML)
 ├── prompts/                      # LLM prompt templates (YAML)
 └── protocols/                    # Communication protocol definitions

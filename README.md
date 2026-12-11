@@ -125,7 +125,7 @@ cargo build -p calculator --target wasm32-unknown-unknown --release
 | `policies/` | Example YAML and Cedar policies |
 | `agents/`, `instructions/`, `prompts/`, `protocols/` | Agent definitions used to develop VAK and to run its runtime agents |
 | `docs/` | Design, ADRs, deployment, security and tuning guides |
-| `k8s/`, `helm/`, `scripts/` | Deployment manifests and tooling |
+| `Dockerfile`, `scripts/` | Container image of the `vak` binary, and tooling |
 | `.github/skills/` | WASM skill crates and contributor skills |
 
 ## Documentation

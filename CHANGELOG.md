@@ -18,6 +18,20 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
   `cargo package` ships only the library, examples, policies, tests and licenses.
 - **License files.** `LICENSE-MIT` and `LICENSE-APACHE` hold the dual license
   the crate always declared; the skill crates are dual-licensed to match.
+- **The Docker image ships the `vak` binary** and starts `vak mcp`. It used to
+  copy a skill directory that doesn't exist (`crypto-hash`), copy a shared
+  library the crate never builds, run `echo`, and probe a `/health` endpoint
+  nothing serves.
+- **Deployment docs describe what exists.** `docs/production-deployment.md`
+  covers embedding, the Python SDK, `vak mcp` and Docker, audit keys and
+  backups; the troubleshooting and security guides lose their Kubernetes
+  sections; the migration guide no longer describes upgrades between versions
+  that were never released.
+
+### Removed
+- **The Helm chart, the Kustomize manifests and `docker-compose.yml`.** They
+  deployed an HTTP service on port 8080 with health, readiness and metrics
+  probes, and VAK has no network server. They can come back when one exists.
 
 ### Added
 - The `vak` command line tool (`cli/`, crate `vak-cli`): `keygen`, `pubkey`, `check`, `run`, `audit verify`, `audit head`, `receipt verify` and `mcp`, which serves the kernel's MCP server over stdio. Every command goes through `Kernel`, with distinct exit codes for refused calls, failed tools and failed verification.
