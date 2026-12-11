@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
+The first public release. VAK checks every tool call an agent proposes against
+policy (default deny), writes the decision to an RFC 9162 Merkle audit log
+before the call runs, and returns an Ed25519-signed receipt that anyone can
+verify with the public key alone.
+
+- **Rust crate `vak`** with one request path, `Kernel::execute`: admit, budget,
+  decide, guard, record, execute, record outcome.
+- **`vak` command line tool** (crate `vak-cli`): run and check calls, verify
+  audit logs and receipts, and serve an MCP server. Prebuilt binaries for
+  Linux, macOS and Windows are attached to this release.
+- **Python SDK** `verifiable-agent-kernel` on PyPI (`import vak`), one wheel
+  per platform for Python 3.9 and up.
+- **Docs** at https://vak-docs-muzammil-ff21.vercel.app.
+
+VAK is alpha software. The full list of changes since the internal versions
+follows.
+
 See `docs/architecture-v2.md` for the audit and design behind these changes, and
 `docs/adr/0002-reference-monitor-core-with-ports-and-transparency-log.md` and
 `docs/adr/0003-admit-budget-record-outcome-pipeline-stages.md` for the decision records.
@@ -841,4 +860,5 @@ are still unsound (see README, Status). -->
 - Per-agent rate limiting with token bucket algorithm (SEC-005)
 - Unsafe Rust audit with documented SAFETY comments (SEC-003)
 
-[Unreleased]: https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/commits/main
+[Unreleased]: https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases/tag/v0.4.0
