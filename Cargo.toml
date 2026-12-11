@@ -11,8 +11,8 @@ resolver = "2"
 [workspace.package]
 version = "1.0.0"
 edition = "2021"
-# The highest minimum among dependencies: Wasmtime 49 needs 1.96.
-rust-version = "1.96"
+# The highest minimum among dependencies: Wasmtime 51 needs 1.97.
+rust-version = "1.97"
 authors = ["VAK Team"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/vak-project/verifiable-agent-kernel"
@@ -52,7 +52,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # WASM runtime. Default features are off, so only what VAK uses is compiled
 # in: Cranelift, never Winch, and no component model, GC, threads or stack
 # switching (docs/adr/0010). 49.0.2 is patched against every advisory in
-# finding K11; it needs Rust 1.96.
+# finding K11; it needs Rust 1.96. Wasmtime 51 (RUSTSEC-2026-0633 to 0648) needs 1.97.
 wasmtime = { version = "51.0.1", default-features = false, features = [
     "cranelift",
     "runtime",

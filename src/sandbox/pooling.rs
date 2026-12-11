@@ -245,7 +245,11 @@ impl PoolingStats {
     /// used to wrap the count to `u64::MAX`, after which the pool reported
     /// itself full for good.
     pub fn record_deallocation(&self) {
-        if super::update_atomic(&self.instances_allocated, |n| n.checked_sub(1)).is_ok() {
+        if self
+            .instances_allocated
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
             self.total_deallocations.fetch_add(1, Ordering::Relaxed);
         } else {
             tracing::warn!("a deallocation with no instance allocated was ignored");
@@ -256,7 +260,10 @@ impl PoolingStats {
     /// step, and says whether it did.
     fn try_record_allocation(&self, max: u64) -> bool {
         let reserved =
-            super::update_atomic(&self.instances_allocated, |n| (n < max).then_some(n + 1));
+            self.instances_allocated
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                    (n < max).then_some(n + 1)
+                });
         match reserved {
             Ok(previous) => {
                 self.total_allocations.fetch_add(1, Ordering::Relaxed);

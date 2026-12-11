@@ -218,7 +218,11 @@ impl PreemptionBudget {
     /// be unchecked: a panic in debug builds, and in release a wrap back to
     /// a small count that un-exhausted the budget.
     pub fn record_consumption(&self, epochs: u64) {
-        let previous = super::update_atomic(&self.consumed, |n| Some(n.saturating_add(epochs)))
+        let previous = self
+            .consumed
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                Some(n.saturating_add(epochs))
+            })
             .unwrap_or_default();
         let new_consumed = previous.saturating_add(epochs);
         let budget = self.total_budget.load(Ordering::SeqCst);
@@ -254,7 +258,11 @@ impl PreemptionBudget {
     /// Add more budget, saturating at `u64::MAX`. The sum used to wrap,
     /// shrinking the budget.
     pub fn add_budget(&self, epochs: u64) {
-        let _ = super::update_atomic(&self.total_budget, |n| Some(n.saturating_add(epochs)));
+        let _ = self
+            .total_budget
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                Some(n.saturating_add(epochs))
+            });
         // May un-exhaust if we were exhausted
         if self.remaining() > 0 {
             self.exhausted.store(false, Ordering::SeqCst);

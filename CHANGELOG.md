@@ -201,6 +201,8 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
   `CustomHandlerRegistry::{register_arc, register_new}`.
 
 ### Changed
+- **Breaking:** Wasmtime 51.0.1 (was 49.0.2), for RUSTSEC-2026-0633 to 0648, which
+  have no patched 49.x release. The minimum supported Rust is now 1.97 (ADR 0010).
 - **Breaking:** the `vak` Python package is 1.0.0 (was 0.1.0), for the methods removed
   and changed below. Its version is separate from the crate's. `docs/python-sdk.md`
   has a migration note for each.
@@ -292,6 +294,9 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 - `lib.rs` status table states assurance levels instead of claiming an external audit.
 
 ### Fixed
+- CI builds on current stable again: `AtomicU64::fetch_update` is now `try_update`, and a
+  range loop in `merkle_dag` iterates directly. The Python SDK matrix runs on
+  ubuntu-24.04, the last runner image with Python 3.9.
 - The constitution's integrity hash covers every field of every rule and
   principle. Before, a rule's constraint or flags could change unnoticed.
   `ConstraintOp::Exists` resolves dotted paths; they never existed.

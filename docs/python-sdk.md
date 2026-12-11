@@ -12,7 +12,7 @@ tamper-evident audit chain.
 | Requirement | Version |
 |-------------|---------|
 | Python      | 3.9+    |
-| Rust        | 1.96+   |
+| Rust        | 1.97+   |
 | maturin     | 1.4+    |
 
 ```bash

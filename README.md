@@ -3,7 +3,7 @@
 A Rust library that sits between an LLM-driven agent and the outside world. For every tool call an agent proposes, VAK checks it against policy, writes the decision to a tamper-evident log before the call runs, and returns a receipt that anyone can verify without trusting the kernel.
 
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](Cargo.toml)
-[![Rust](https://img.shields.io/badge/rust-1.96%2B-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/rust-1.97%2B-orange.svg)](https://www.rust-lang.org/)
 
 Think of it as the checkpoint at a building's door. The agent can ask for anything, but every request is checked against the guest list, written in a ledger that can't be edited, and only then let through.
 
@@ -33,7 +33,7 @@ The core request path is built and tested. The research modules around it are no
 | Mediation pipeline, agent registry, rate limits, guards | Built |
 | Policy: Cedar (with SymCC property proofs) and YAML ABAC | Built |
 | Audit log: memory, JSONL and SQLite adapters, receipts, proofs | Built |
-| WASM sandbox: Wasmtime 49, fuel and epoch limits, Ed25519-signed skills | Built |
+| WASM sandbox: Wasmtime 51, fuel and epoch limits, Ed25519-signed skills | Built |
 | Python SDK, MCP `execute_skill` | Built, both through `Kernel::execute` |
 | Datalog safety rules, on Ascent | Built; an enforced guard (ADR 0020) |
 | PRM scoring, Z3, tree search | Heuristic: useful signals, not guarantees |
@@ -43,7 +43,7 @@ The core request path is built and tested. The research modules around it are no
 
 ## Install
 
-Requires Rust 1.96 or later.
+Requires Rust 1.97 or later.
 
 ```bash
 git clone https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-.git

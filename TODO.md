@@ -128,7 +128,7 @@ that language is exactly how the gap went unnoticed for thirteen sprints.
       off: Cranelift only, no Winch, component model, GC or WASI. PyO3 0.29.
       `tests/sandbox_escapes.rs` drives each advisory's escape path through
       `Kernel::execute`, tables are capped at 10,000 elements, and `cargo deny check`
-      passes. MSRV 1.96.
+      passes. MSRV 1.96. *Since:* Wasmtime 51.0.1 for RUSTSEC-2026-0633 to 0648, MSRV 1.97.
 
 - [x] **ZK proofs are not zero-knowledge.** Option (b): `reasoner::zk_proof` is
       behind `experimental-zk`, off by default, and every document that described it

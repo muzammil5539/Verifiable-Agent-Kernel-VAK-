@@ -138,3 +138,10 @@ turns on `component-model` alone, under a new ADR.
 several need Winch or a component to trigger. The tests check the property each one
 breaks, through the kernel, so they still catch a regression that reaches the
 property some other way.
+
+## Update, December 2026
+
+Wasmtime 49.0.7 picked up 14 more advisories (RUSTSEC-2026-0633 to 0648), with
+no patched 49.x release. The workspace moved to Wasmtime 51.0.1, which needs Rust
+1.97, so the MSRV and CI's minimum-version job are now 1.97. The Cranelift-only
+feature set is unchanged.

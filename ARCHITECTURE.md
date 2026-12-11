@@ -338,7 +338,7 @@ Three-tier hierarchical memory with cryptographic integrity.
 
 **Location:** `src/sandbox/`
 
-Isolated execution environment using Wasmtime 49.x, compiled with Cranelift only (docs/adr/0010).
+Isolated execution environment using Wasmtime 51.x, compiled with Cranelift only (docs/adr/0010).
 
 ```
 ┌─────────────────────────────────────────────────────┐

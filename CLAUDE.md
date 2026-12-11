@@ -75,7 +75,7 @@ Core modules under `src/`:
 | `policy/` | ABAC engine — Cedar-style YAML rules, hot-reload via `arc-swap`, conflict analysis; real Cedar (`policy::cedar`, feature `cedar`, `policy.format: cedar`; schema and ported policies in `policies/cedar/`, ADR 0008); SymCC proofs of policy-set properties and checked reloads (`policy::cedar::analysis`, feature `cedar-analysis`, ADR 0009) |
 | `audit/` | RFC 9162 transparency log behind the kernel's `AuditLog` port (adapters in `kernel/audit_log.rs`: memory, JSONL, SQLite; the one audit path, ADR 0007); standalone hash-chained `AuditLogger`, Ed25519 signing, flight recorder (shadow mode), replay, S3/multi-region backends (uploads not implemented; they fail closed, finding K12) |
 | `memory/` | Three-tier memory: working (hot) / episodic (warm, Merkle chain via `rs_merkle`) / semantic (cold, knowledge graph + vector store); time-travel rollback by hash |
-| `sandbox/` | WASM execution (Wasmtime 41.x), fuel metering, epoch-based preemption, pooling allocator, skill registry/marketplace, verified publishers |
+| `sandbox/` | WASM execution (Wasmtime 51.x), fuel metering, epoch-based preemption, pooling allocator, skill registry/marketplace, verified publishers |
 | `reasoner/` | PRM scoring, Datalog safety rules (an Ascent program, and its enforced guard, ADR 0020), Z3 SMT verification, MCTS tree-of-thoughts, a ZK proof sketch (`experimental-zk`, not sound), prompt-injection detection (and its heuristic guard, ADR 0019), PRM fine-tuning toolkit |
 | `llm/` | Provider-agnostic `LlmProvider` trait; LiteLLM client, mock provider for tests |
 | `swarm/` | Multi-agent A2A protocol, quadratic voting, consensus, sycophancy detection |
