@@ -249,14 +249,14 @@ fn py_to_json(obj: Bound<'_, PyAny>) -> PyResult<serde_json::Value> {
             // Mirror Python's json.dumps behavior: coerce dict keys via str(k)
             let key = k
                 .str()?
-                .to_str()
+                .to_cow()
                 .map_err(|e| {
                     PyValueError::new_err(format!(
                         "Dictionary key must be convertible to valid UTF-8 string: {}",
                         e
                     ))
                 })?
-                .to_owned();
+                .into_owned();
             let value = py_to_json(v)?;
             map.insert(key, value);
         }

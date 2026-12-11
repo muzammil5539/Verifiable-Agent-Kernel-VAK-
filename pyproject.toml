@@ -48,7 +48,9 @@ Issues = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/issues"
 [tool.maturin]
 # Build settings. `pyo3/extension-module` is set here rather than in
 # Cargo.toml so `cargo test --features python` can link libpython.
-features = ["python", "pyo3/extension-module"]
+# `pyo3/abi3-py39` builds one wheel per platform that works on every
+# Python from 3.9 up, so a release needs no wheel per Python version.
+features = ["python", "pyo3/extension-module", "pyo3/abi3-py39"]
 python-source = "python"
 module-name = "vak._vak_native"
 
