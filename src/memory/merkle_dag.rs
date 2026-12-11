@@ -284,11 +284,11 @@ impl InclusionProof {
 
         // Verify hash chain
         let mut current_hash = self.path[0].hash.clone();
-        for i in 1..self.path.len() {
+        for step in self.path.iter().skip(1) {
             let mut hasher = Sha256::new();
             hasher.update(current_hash.as_bytes());
-            hasher.update(self.path[i].node_id.as_str().as_bytes());
-            for sibling in &self.path[i].siblings {
+            hasher.update(step.node_id.as_str().as_bytes());
+            for sibling in &step.siblings {
                 hasher.update(sibling.as_bytes());
             }
             current_hash = hex::encode(hasher.finalize());

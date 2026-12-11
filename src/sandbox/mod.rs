@@ -30,6 +30,25 @@ pub mod runtime;
 pub mod signing;
 pub mod verified_publisher;
 
+/// Applies `f` to `cell` atomically, like `AtomicU64::fetch_update`, which
+/// newer toolchains deprecate (renamed `try_update`) while the MSRV lacks the
+/// new name. Returns the previous value, or `Err` with the current value when
+/// `f` declines.
+pub(crate) fn update_atomic(
+    cell: &std::sync::atomic::AtomicU64,
+    mut f: impl FnMut(u64) -> Option<u64>,
+) -> Result<u64, u64> {
+    use std::sync::atomic::Ordering;
+    let mut current = cell.load(Ordering::SeqCst);
+    while let Some(next) = f(current) {
+        match cell.compare_exchange_weak(current, next, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(previous) => return Ok(previous),
+            Err(actual) => current = actual,
+        }
+    }
+    Err(current)
+}
+
 // Re-export the shared runtime (Phase 1 slice 1b, docs/adr/0004)
 pub use runtime::{PreparedSkill, SandboxRuntime, SandboxRuntimeConfig, SandboxRuntimeStats};
 
