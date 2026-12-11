@@ -156,7 +156,7 @@ v0.1 to v1.0 includes all features added in v0.2 and v0.3. This is the largest m
 **Rust:**
 - `VakRuntime` / `VakAgent` -- High-level integration API
 - `ConstitutionalEngine` -- Immutable safety principles
-- `ZkProver` / `ZkVerifier` -- Zero-knowledge proofs
+- `ZkProver` / `ZkVerifier` -- a sketch of proofs, behind `experimental-zk`; not a sound proof system
 - `PrmToolkit` -- PRM fine-tuning utilities
 - `SkillMarketplace` -- Verified skill publishing
 - `AgentCardDiscovery` -- A2A agent discovery

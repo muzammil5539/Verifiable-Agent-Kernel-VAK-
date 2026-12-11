@@ -1312,7 +1312,13 @@ let plan = loop_.reason(&goal, &context).await?;
 
 **Module:** `vak::reasoner::zk_proof`
 
-Zero-knowledge proof generation and verification. Enables agents to prove properties about their actions without revealing sensitive details.
+**Not a proof system.** Behind the `experimental-zk` feature, off by default. The
+verifier checks only that a proof is well-formed (64 hex characters) and nothing binds
+the response to the witness, so it accepts any 64-character hex string as a proof of
+any statement. Don't rely on it for any security decision; a sound version needs a real
+proving backend (arkworks, bellman). See TODO.md (P0) and `src/reasoner/zk_proof.rs`.
+
+Feature `experimental-zk`. The API below is a sketch of proofs about agent actions.
 
 ```rust
 use vak::reasoner::zk_proof::{
@@ -1365,7 +1371,7 @@ let valid_count = registry.verify_all(&verifier);
 
 | Type | Description |
 |------|-------------|
-| `ZkProver` | Generates zero-knowledge proofs |
+| `ZkProver` | Generates proof-shaped commitments (not zero-knowledge, not sound) |
 | `ZkVerifier` | Verifies proofs without seeing secrets |
 | `ZkStatement` | Statement to prove (6 variants) |
 | `ZkProof` | Generated proof with metadata |

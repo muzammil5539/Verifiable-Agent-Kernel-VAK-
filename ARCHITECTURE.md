@@ -127,7 +127,7 @@ The core services that process every request:
 | Audit Logger | `src/audit/` | Hash-chained logging, Ed25519 signing, replay |
 | Memory Fabric | `src/memory/` | Merkle DAG, episodic chain, vector store, time travel |
 | WASM Sandbox | `src/sandbox/` | Fuel-metered execution, epoch preemption, pooling |
-| Reasoner | `src/reasoner/` | PRM scoring, Datalog safety rules, Z3 verification, ZK proofs |
+| Reasoner | `src/reasoner/` | PRM scoring, Datalog safety rules, Z3 verification, ZK proof sketch (`experimental-zk`, not sound) |
 | Swarm | `src/swarm/` | A2A protocol, quadratic voting, sycophancy detection |
 | LLM Interface | `src/llm/` | Provider abstraction, constrained decoding |
 | Constitution | `src/kernel/constitution.rs` | Immutable safety principles, multi-point enforcement |
@@ -555,9 +555,16 @@ Supports OpenAI function-calling format and Anthropic tool-use format.
 
 **Location:** `src/reasoner/zk_proof.rs`
 
-Enables agents to prove properties about their actions without revealing sensitive details. Built on a commitment-based scheme with SHA-256 and Fiat-Shamir heuristic.
+**Not a proof system.** Behind the `experimental-zk` feature, off by default. The
+verifier checks only that a proof is well-formed (64 hex characters) and nothing binds
+the response to the witness, so it accepts any 64-character hex string as a proof of
+any statement. Don't rely on it for any security decision; a sound version needs a real
+proving backend (arkworks, bellman). See TODO.md (P0) and `src/reasoner/zk_proof.rs`.
 
-**Supported proof types:**
+It is an API sketch for proofs about agent actions: hash commitments with SHA-256 and a
+Fiat-Shamir style challenge.
+
+**Statement types (none is actually proven):**
 
 | Proof Type | Use Case |
 |-----------|----------|

@@ -130,15 +130,14 @@ that language is exactly how the gap went unnoticed for thirteen sprints.
       `Kernel::execute`, tables are capped at 10,000 elements, and `cargo deny check`
       passes. MSRV 1.96.
 
-- [ ] **ZK proofs are not zero-knowledge.** `src/reasoner/zk_proof.rs::verify_response`
-      accepts any 64-character hex string as a valid proof of any statement — there is
-      no check binding the response to the witness. The module now carries an explicit
-      warning, but the public API still returns `valid: true` for forged proofs.
-      Decide: (a) implement a real backend (arkworks/bellman — a project, not a patch),
-      or (b) rename the module and gate it behind a feature flag that defaults off, with
-      the README/API docs updated to stop claiming this property. Do not ship both the
-      warning and the unqualified "Zero-Knowledge Proofs — Complete" claim at once.
-
+- [x] **ZK proofs are not zero-knowledge.** Option (b): `reasoner::zk_proof` is
+      behind `experimental-zk`, off by default, and every document that described it
+      (README, ARCHITECTURE.md, API.md, CLAUDE.md, the security-hardening and
+      migration guides) now says it is not a proof system and that any 64-character
+      hex string verifies. The module keeps its name. A real backend (arkworks,
+      bellman) remains option (a), a project of its own; until then
+      `ZkVerifier::verify` still returns `valid: true` for forged proofs, so nothing
+      may rely on it.
 ---
 
 ## P1 — Wire the rest of the vision into the kernel

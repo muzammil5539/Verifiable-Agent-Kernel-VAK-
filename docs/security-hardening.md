@@ -248,7 +248,7 @@ receipt = kernel.export_audit_receipt()
 | Audit entry signing | Ed25519 | 256-bit |
 | Skill signature | Ed25519 | 256-bit |
 | Content addressing | SHA-256 | 256-bit |
-| ZK proofs | Fiat-Shamir heuristic | 256-bit |
+| ZK proofs (`experimental-zk`) | None: not a sound proof system; any 64-hex response verifies | n/a |
 | Constitution tamper detection | SHA-256 | 256-bit |
 
 ### Key Management
