@@ -27,6 +27,8 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
   backups; the troubleshooting and security guides lose their Kubernetes
   sections; the migration guide no longer describes upgrades between versions
   that were never released.
+- **The README's policy example is one the kernel loads.** It showed the
+  `vak::policy::PolicyEngine` format, which `policy.policy_paths` doesn't read.
 
 ### Removed
 - **The Helm chart, the Kustomize manifests and `docker-compose.yml`.** They
@@ -34,6 +36,8 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
   probes, and VAK has no network server. They can come back when one exists.
 
 ### Added
+- `examples/demo.sh`, run in CI: an allowed call with a signed receipt, a forbidden call refused and recorded, the log and receipt verified with only the public key, and a one-word edit to the log caught.
+- `SECURITY.md` (private reporting through GitHub, and what is in scope) and `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1).
 - The `vak` command line tool (`cli/`, crate `vak-cli`): `keygen`, `pubkey`, `check`, `run`, `audit verify`, `audit head`, `receipt verify` and `mcp`, which serves the kernel's MCP server over stdio. Every command goes through `Kernel`, with distinct exit codes for refused calls, failed tools and failed verification.
 - The five WASM skills ship for real.
   - **`make skills`** builds the crates under `.github/skills/` and packages each one

@@ -59,6 +59,14 @@ The `vak` command line tool runs calls through the kernel, verifies audit logs a
 
 The Python SDK is built with maturin: `pip install -e ./python`. See [docs/python-sdk.md](docs/python-sdk.md).
 
+## Try it
+
+```bash
+examples/demo.sh
+```
+
+It builds the `vak` command, then shows the whole promise in about a second: an allowed call runs and returns a signed receipt, a forbidden call is refused and still recorded, anyone with the public key can verify the log and the receipt, and editing one entry of the log is caught.
+
 ## Quick start
 
 ```rust
@@ -88,22 +96,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 More in `examples/`: `basic_agent.rs`, `policy_demo.rs`, `sign_skill.rs`, `cedar_check.rs`, and the Python scripts.
 
-A YAML policy looks like this. A call with no matching rule is denied.
+The kernel reads the policy files listed in `policy.policy_paths`. A YAML rules file looks like this; a call no rule permits is denied, and a `forbid` beats any `permit`:
 
 ```yaml
-id: "refund_approval"
-effect: Allow
-patterns:
-  actions: ["refund_user"]
-  resources: ["payments/*"]
-conditions:
-  - field: "amount"
-    operator: LessThan
-    value: 1000
-priority: 100
+version: "1.0"
+rules:
+  - id: "permit-calculator"
+    effect: "permit"
+    principal: "Agent::*"
+    action: "Action::\"Tool::execute\""
+    resource: "Tool::\"calculator\""
+  - id: "forbid-shell"
+    effect: "forbid"
+    principal: "*"
+    action: "*"
+    resource: "Tool::\"shell\""
 ```
 
-Operators: `Equals`, `NotEquals`, `LessThan`, `GreaterThan`, `In`, `Contains`, `StartsWith`, `EndsWith`, `Matches`. Example policies are in `policies/`. Cedar policies and their schema are in `policies/cedar/`.
+Cedar policies and their schema are in `policies/cedar/`; set `policy.format: cedar` to use them.
 
 ## Writing a skill
 
