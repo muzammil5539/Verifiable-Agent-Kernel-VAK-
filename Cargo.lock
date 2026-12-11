@@ -4144,6 +4144,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing-subscriber",
  "uuid",
  "vak",
 ]

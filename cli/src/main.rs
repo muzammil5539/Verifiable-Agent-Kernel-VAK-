@@ -182,6 +182,14 @@ type Outcome = Result<u8, Failure>;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // Logs only when RUST_LOG asks for them, and always to stderr: stdout
+    // carries JSON results and, for `vak mcp`, the protocol itself.
+    if let Ok(filter) = tracing_subscriber::EnvFilter::try_from_default_env() {
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::io::stderr)
+            .init();
+    }
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Keygen { file } => keygen(&file),
