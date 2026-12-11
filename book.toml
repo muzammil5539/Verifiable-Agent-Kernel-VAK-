@@ -1,0 +1,23 @@
+# The documentation site, built with mdBook from docs/.
+#   mdbook serve      # preview at http://localhost:3000
+#   mdbook build      # static site in target/site
+# Pages are listed in docs/SUMMARY.md; files not listed there aren't published.
+
+[book]
+title = "Verifiable Agent Kernel (VAK)"
+description = "A Rust kernel that checks every AI agent tool call against policy, records it in a tamper-evident log, and returns a receipt anyone can verify."
+authors = ["Muzammil Nawaz Khan"]
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "target/site"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-"
+edit-url-template = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/edit/main/{path}"
+no-section-label = true
+
+[output.html.search]
+enable = true
