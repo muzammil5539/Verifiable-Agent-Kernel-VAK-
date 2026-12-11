@@ -33,7 +33,7 @@ env:
 
 jobs:
   version:
-    name: Tag matches the versions
+    name: Versions agree (and match the tag)
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.check.outputs.version }}
