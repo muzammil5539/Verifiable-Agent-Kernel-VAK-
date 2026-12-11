@@ -57,7 +57,6 @@ dmypy.json
 
 # Rust/Cargo
 target/
-Cargo.lock
 
 # IDE
 .idea/

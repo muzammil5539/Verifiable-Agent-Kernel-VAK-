@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "cli",
     ".github/skills/calculator",
     ".github/skills/crypto-hasher",
     ".github/skills/json-validator",

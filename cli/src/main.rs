@@ -1,0 +1,493 @@
+//! `vak`: the Verifiable Agent Kernel from the command line.
+//!
+//! Every command that touches a tool call goes through the same
+//! `Kernel::execute` or `Kernel::evaluate_policy` an embedder calls, built
+//! from the same configuration file. Nothing here decides on its own.
+//!
+//! Exit codes: 0 success, 1 error, 2 bad usage, 3 refused by policy or a
+//! guard, 4 the tool ran and failed, 5 verification failed.
+
+#![deny(unsafe_code)]
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use ed25519_dalek::{SigningKey, VerifyingKey};
+use serde_json::{json, Value};
+
+use vak::audit::transparency::{verify_inclusion, SignedTreeHead};
+use vak::kernel::config::KernelConfig;
+use vak::kernel::types::{AuditReceipt, KernelError, PolicyDecision};
+use vak::kernel::{AuditLog, FileAuditLog, Kernel, SqliteAuditLog};
+use vak::prelude::{AgentId, SessionId, ToolRequest};
+
+const EXIT_ERROR: u8 = 1;
+const EXIT_REFUSED: u8 = 3;
+const EXIT_TOOL_FAILED: u8 = 4;
+const EXIT_VERIFY_FAILED: u8 = 5;
+
+#[derive(Parser)]
+#[command(
+    name = "vak",
+    version,
+    about = "Check and run agent tool calls through the Verifiable Agent Kernel, and verify what it recorded",
+    long_about = None
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Write a new Ed25519 secret key (hex) to FILE and print its public key.
+    ///
+    /// Use it as the audit key (`--key`) so tree heads stay verifiable across
+    /// runs, or as a skill publisher key.
+    Keygen {
+        /// Where to write the secret key. Never overwritten.
+        file: PathBuf,
+    },
+    /// Print the public key of a secret key file.
+    Pubkey {
+        /// A secret key written by `vak keygen`.
+        file: PathBuf,
+    },
+    /// Ask the policy whether a tool call would be allowed. Runs nothing and
+    /// records nothing; `vak run` also applies admission, budget and guards.
+    Check(CallArgs),
+    /// Run one tool call through the kernel and print the response with its
+    /// receipt.
+    Run {
+        #[command(flatten)]
+        call: CallArgs,
+        /// Secret key that signs the audit tree heads (from `vak keygen`).
+        /// Without it the key is new on every run, so receipts can't be
+        /// checked against a key you already trust.
+        #[arg(long)]
+        key: Option<PathBuf>,
+    },
+    /// Work with a durable audit log (`audit.log_path`).
+    Audit {
+        #[command(subcommand)]
+        command: AuditCommand,
+    },
+    /// Work with receipts returned by `vak run` or `Kernel::execute`.
+    Receipt {
+        #[command(subcommand)]
+        command: ReceiptCommand,
+    },
+    /// Serve the kernel's MCP server over stdio. Every `execute_skill` call
+    /// goes through `Kernel::execute`.
+    #[cfg(feature = "mcp")]
+    Mcp {
+        /// Kernel configuration file (YAML or JSON).
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+        /// Secret key that signs the audit tree heads (from `vak keygen`).
+        #[arg(long)]
+        key: Option<PathBuf>,
+    },
+}
+
+#[derive(Args)]
+struct CallArgs {
+    /// Kernel configuration file (YAML or JSON). Defaults apply without one.
+    #[arg(short, long)]
+    config: Option<PathBuf>,
+    /// The agent making the call, as a UUID. A new one is made if omitted.
+    #[arg(long)]
+    agent: Option<uuid::Uuid>,
+    /// The tool to call, such as `calculator`.
+    tool: String,
+    /// The tool's arguments as JSON, such as '{"operation":"add","operands":[1,2]}'.
+    #[arg(default_value = "{}")]
+    args: String,
+}
+
+#[derive(Subcommand)]
+enum AuditCommand {
+    /// Verify every entry of a log and print its size and Merkle root.
+    Verify(LogArgs),
+    /// Sign the log's current tree head with your audit key, to publish it.
+    Head {
+        #[command(flatten)]
+        log: LogArgs,
+        /// Secret key that signs the head (from `vak keygen`).
+        #[arg(long)]
+        key: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReceiptCommand {
+    /// Check a receipt: its tree head is signed by a key you trust, and both
+    /// of its entries are in the log under that head.
+    Verify {
+        /// The receipt, or a whole `vak run` response, as a JSON file. `-` reads stdin.
+        receipt: PathBuf,
+        #[command(flatten)]
+        log: LogArgs,
+        /// The audit public key you trust, hex (from `vak pubkey`).
+        #[arg(long)]
+        public_key: String,
+    },
+}
+
+#[derive(Args)]
+struct LogArgs {
+    /// The audit log: a JSONL file or a SQLite database.
+    #[arg(long = "log")]
+    path: PathBuf,
+    /// How the log is stored. Guessed from the extension if omitted:
+    /// `.db`, `.sqlite` and `.sqlite3` are SQLite, anything else JSONL.
+    #[arg(long, value_enum)]
+    format: Option<LogFormat>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum LogFormat {
+    Jsonl,
+    Sqlite,
+}
+
+/// A failure, with the exit code it maps to.
+struct Failure {
+    code: u8,
+    message: String,
+}
+
+impl Failure {
+    fn error(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_ERROR,
+            message: message.into(),
+        }
+    }
+
+    fn verify(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_VERIFY_FAILED,
+            message: message.into(),
+        }
+    }
+}
+
+type Outcome = Result<u8, Failure>;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let result = match cli.command {
+        Command::Keygen { file } => keygen(&file),
+        Command::Pubkey { file } => pubkey(&file),
+        Command::Check(call) => check(call).await,
+        Command::Run { call, key } => run(call, key.as_deref()).await,
+        Command::Audit { command } => match command {
+            AuditCommand::Verify(log) => audit_verify(&log).await,
+            AuditCommand::Head { log, key } => audit_head(&log, &key).await,
+        },
+        Command::Receipt { command } => match command {
+            ReceiptCommand::Verify {
+                receipt,
+                log,
+                public_key,
+            } => receipt_verify(&receipt, &log, &public_key).await,
+        },
+        #[cfg(feature = "mcp")]
+        Command::Mcp { config, key } => mcp(config.as_deref(), key.as_deref()).await,
+    };
+    match result {
+        Ok(code) => ExitCode::from(code),
+        Err(failure) => {
+            eprintln!("vak: {}", failure.message);
+            ExitCode::from(failure.code)
+        }
+    }
+}
+
+// Keys
+
+fn keygen(file: &Path) -> Outcome {
+    let key = vak::audit::generate_signing_key();
+    write_secret(file, &hex::encode(key.to_bytes()))
+        .map_err(|e| Failure::error(format!("{}: {e}", file.display())))?;
+    eprintln!("secret key written to {}", file.display());
+    println!("{}", hex::encode(key.verifying_key().to_bytes()));
+    Ok(0)
+}
+
+fn pubkey(file: &Path) -> Outcome {
+    let key = read_secret(file)?;
+    println!("{}", hex::encode(key.verifying_key().to_bytes()));
+    Ok(0)
+}
+
+/// Creates `path` (never overwriting) readable only by its owner, and writes
+/// the secret to it.
+fn write_secret(path: &Path, secret: &str) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    writeln!(file, "{secret}")
+}
+
+fn read_secret(path: &Path) -> Result<SigningKey, Failure> {
+    let text =
+        fs::read_to_string(path).map_err(|e| Failure::error(format!("{}: {e}", path.display())))?;
+    let bytes = hex::decode(text.trim())
+        .map_err(|_| Failure::error(format!("{}: not a hex secret key", path.display())))?;
+    let array: [u8; 32] = bytes.try_into().map_err(|_| {
+        Failure::error(format!(
+            "{}: a secret key is 32 bytes (64 hex characters)",
+            path.display()
+        ))
+    })?;
+    Ok(SigningKey::from_bytes(&array))
+}
+
+fn parse_public_key(hex_key: &str) -> Result<VerifyingKey, Failure> {
+    let bytes = hex::decode(hex_key.trim()).map_err(|_| Failure::error("--public-key: not hex"))?;
+    let array: [u8; 32] = bytes.try_into().map_err(|_| {
+        Failure::error("--public-key: a public key is 32 bytes (64 hex characters)")
+    })?;
+    VerifyingKey::from_bytes(&array)
+        .map_err(|_| Failure::error("--public-key: not a valid Ed25519 public key"))
+}
+
+// Tool calls
+
+fn load_config(path: Option<&Path>) -> Result<KernelConfig, Failure> {
+    match path {
+        Some(path) => KernelConfig::from_file(path).map_err(|e| Failure::error(e.to_string())),
+        None => Ok(KernelConfig::default()),
+    }
+}
+
+async fn build_kernel(config: Option<&Path>, key: Option<&Path>) -> Result<Kernel, Failure> {
+    let config = load_config(config)?;
+    let mut builder = Kernel::builder(config);
+    if let Some(key) = key {
+        builder = builder.with_audit_signing_key(read_secret(key)?);
+    }
+    builder
+        .build()
+        .await
+        .map_err(|e| Failure::error(e.to_string()))
+}
+
+fn request(call: &CallArgs) -> Result<ToolRequest, Failure> {
+    let args: Value = serde_json::from_str(&call.args)
+        .map_err(|e| Failure::error(format!("arguments are not JSON: {e}")))?;
+    Ok(ToolRequest::new(call.tool.clone(), args))
+}
+
+fn agent_id(call: &CallArgs) -> AgentId {
+    call.agent.map_or_else(AgentId::new, AgentId::from_uuid)
+}
+
+fn print_json(value: &Value) -> Result<(), Failure> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| Failure::error(e.to_string()))?;
+    println!("{text}");
+    Ok(())
+}
+
+async fn check(call: CallArgs) -> Outcome {
+    let kernel = build_kernel(call.config.as_deref(), None).await?;
+    let request = request(&call)?;
+    let agent = agent_id(&call);
+    let decision = kernel.evaluate_policy(&agent, &request).await;
+    let allowed = matches!(decision, PolicyDecision::Allow { .. });
+    print_json(&json!({
+        "agent_id": agent,
+        "tool": call.tool,
+        "allowed": allowed,
+        "decision": decision,
+    }))?;
+    Ok(if allowed { 0 } else { EXIT_REFUSED })
+}
+
+async fn run(call: CallArgs, key: Option<&Path>) -> Outcome {
+    let kernel = build_kernel(call.config.as_deref(), key).await?;
+    let request = request(&call)?;
+    let agent = agent_id(&call);
+    match kernel.execute(&agent, &SessionId::new(), request).await {
+        Ok(response) => {
+            let success = response.success;
+            print_json(&json!({
+                "agent_id": agent,
+                "audit_public_key": hex::encode(kernel.audit_verifying_key().to_bytes()),
+                "response": response,
+            }))?;
+            Ok(if success { 0 } else { EXIT_TOOL_FAILED })
+        }
+        Err(KernelError::PolicyViolation { policy_id, reason }) => {
+            print_json(&json!({
+                "agent_id": agent,
+                "tool": call.tool,
+                "refused": { "policy_id": policy_id, "reason": reason },
+            }))?;
+            Ok(EXIT_REFUSED)
+        }
+        Err(e) => Err(Failure::error(e.to_string())),
+    }
+}
+
+// Audit logs and receipts
+
+/// Opens an existing log, which verifies every entry. Refuses a path that
+/// doesn't exist rather than create an empty log there.
+async fn open_log(args: &LogArgs) -> Result<Arc<dyn AuditLog>, Failure> {
+    if !args.path.exists() {
+        return Err(Failure::error(format!(
+            "{}: no such audit log",
+            args.path.display()
+        )));
+    }
+    let format =
+        args.format
+            .unwrap_or_else(|| match args.path.extension().and_then(|e| e.to_str()) {
+                Some("db" | "sqlite" | "sqlite3") => LogFormat::Sqlite,
+                _ => LogFormat::Jsonl,
+            });
+    let opened: Result<Arc<dyn AuditLog>, _> = match format {
+        LogFormat::Jsonl => FileAuditLog::open(&args.path)
+            .await
+            .map(|log| Arc::new(log) as Arc<dyn AuditLog>),
+        LogFormat::Sqlite => SqliteAuditLog::open(&args.path)
+            .await
+            .map(|log| Arc::new(log) as Arc<dyn AuditLog>),
+    };
+    opened.map_err(|e| Failure::verify(format!("{}: {e}", args.path.display())))
+}
+
+async fn audit_verify(args: &LogArgs) -> Outcome {
+    let log = open_log(args).await?;
+    let head = log.tree_head().await;
+    let entries = log.entries().await;
+    let decisions = entries.iter().filter(|e| e.outcome.is_none()).count();
+    let allowed = entries
+        .iter()
+        .filter(|e| e.outcome.is_none() && matches!(e.decision, PolicyDecision::Allow { .. }))
+        .count();
+    print_json(&json!({
+        "verified": true,
+        "entries": head.size,
+        "root": head.root.to_hex(),
+        "decisions": decisions,
+        "allowed": allowed,
+        "refused": decisions - allowed,
+        "outcomes": entries.len() - decisions,
+    }))?;
+    Ok(0)
+}
+
+async fn audit_head(args: &LogArgs, key: &Path) -> Outcome {
+    let key = read_secret(key)?;
+    let log = open_log(args).await?;
+    let timestamp_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let signed = log.tree_head().await.sign(&key, timestamp_ms);
+    print_json(&serde_json::to_value(signed).map_err(|e| Failure::error(e.to_string()))?)?;
+    Ok(0)
+}
+
+fn read_receipt(path: &Path) -> Result<AuditReceipt, Failure> {
+    let text = if path == Path::new("-") {
+        std::io::read_to_string(std::io::stdin()).map_err(|e| Failure::error(e.to_string()))?
+    } else {
+        fs::read_to_string(path).map_err(|e| Failure::error(format!("{}: {e}", path.display())))?
+    };
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| Failure::error(format!("receipt: {e}")))?;
+    // Accept a bare receipt, a ToolResponse, or `vak run`'s output.
+    let receipt = value
+        .pointer("/response/receipt")
+        .or_else(|| value.get("receipt"))
+        .unwrap_or(&value);
+    if receipt.is_null() {
+        return Err(Failure::error(
+            "receipt: the response has no receipt (the call was refused before it ran)",
+        ));
+    }
+    serde_json::from_value(receipt.clone())
+        .map_err(|e| Failure::error(format!("receipt: not a VAK receipt: {e}")))
+}
+
+async fn receipt_verify(receipt: &Path, log: &LogArgs, public_key: &str) -> Outcome {
+    let trusted = parse_public_key(public_key)?;
+    let receipt = read_receipt(receipt)?;
+    let head: &SignedTreeHead = &receipt.tree_head;
+    head.verify(&trusted)
+        .map_err(|_| Failure::verify("the tree head is not signed by that key"))?;
+
+    let log = open_log(log).await?;
+    let entries = log.entries().await;
+    for (what, leaf) in [
+        ("decision", receipt.decision_leaf),
+        ("outcome", receipt.outcome_leaf),
+    ] {
+        let entry = usize::try_from(leaf)
+            .ok()
+            .and_then(|i| entries.get(i))
+            .ok_or_else(|| Failure::verify(format!("the log has no {what} entry {leaf}")))?;
+        let proof = log
+            .inclusion_proof(leaf, head.head.size)
+            .await
+            .map_err(|e| Failure::verify(format!("{what} entry {leaf}: {e}")))?;
+        verify_inclusion(&Kernel::audit_leaf_hash(entry), &proof, &head.head.root).map_err(
+            |_| {
+                Failure::verify(format!(
+                    "{what} entry {leaf} is not in the log under the signed head"
+                ))
+            },
+        )?;
+    }
+    if let Some(outcome) = entries
+        .get(usize::try_from(receipt.outcome_leaf).unwrap_or(usize::MAX))
+        .and_then(|e| e.outcome.as_ref())
+    {
+        if outcome.decision_leaf != receipt.decision_leaf {
+            return Err(Failure::verify(
+                "the outcome entry belongs to a different decision",
+            ));
+        }
+    } else {
+        return Err(Failure::verify(format!(
+            "entry {} is not an outcome",
+            receipt.outcome_leaf
+        )));
+    }
+    print_json(&json!({
+        "verified": true,
+        "decision_leaf": receipt.decision_leaf,
+        "outcome_leaf": receipt.outcome_leaf,
+        "tree_size": head.head.size,
+        "root": head.head.root.to_hex(),
+        "signed_at_ms": head.timestamp_ms,
+    }))?;
+    Ok(0)
+}
+
+// MCP
+
+#[cfg(feature = "mcp")]
+async fn mcp(config: Option<&Path>, key: Option<&Path>) -> Outcome {
+    let kernel = Arc::new(build_kernel(config, key).await?);
+    let server = vak::integrations::mcp::create_vak_mcp_server(kernel).await;
+    server
+        .serve_stdio()
+        .await
+        .map_err(|e| Failure::error(e.to_string()))?;
+    Ok(0)
+}
