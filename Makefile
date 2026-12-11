@@ -27,6 +27,8 @@ skills:
 	cargo build -p text-analyzer --target wasm32-unknown-unknown --release
 	cargo build -p regex-matcher --target wasm32-unknown-unknown --release
 	@echo "All WASM skills built successfully."
+	cargo run --quiet --example package_skills -- $(if $(SKILL_KEY),--key $(SKILL_KEY)) target/skills
+	@echo "Skills packaged in target/skills: set security.skills_path to it."
 
 ## Build Python SDK
 python:

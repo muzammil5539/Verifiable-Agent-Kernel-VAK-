@@ -1,0 +1,27 @@
+# Manifest template for the crypto-hasher skill. `make skills` builds the crate and
+# packages it (examples/package_skills.rs), adding wasm_path and, given a key,
+# the publisher signature. Not loaded as a skill itself: it isn't *.yaml.
+name: skill_crypto_hasher
+version: "1.0.0"
+description: "SHA-256 hashing, verification and HMAC-SHA256"
+author: VAK
+input_schema:
+  type: object
+  required: [action, params]
+  properties:
+    action:
+      type: string
+      description: "One of: sha256, verify, hmac_sha256 (see SKILL.md)"
+    params:
+      type: object
+      properties:
+        data: {type: string}
+        expected: {type: string}
+        key: {type: string}
+        algorithm: {type: string}
+output_schema:
+  type: object
+  required: [success]
+  properties:
+    success: {type: boolean}
+    error: {type: string}

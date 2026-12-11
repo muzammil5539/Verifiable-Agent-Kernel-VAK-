@@ -1,0 +1,26 @@
+# Manifest template for the regex-matcher skill. `make skills` builds the crate and
+# packages it (examples/package_skills.rs), adding wasm_path and, given a key,
+# the publisher signature. Not loaded as a skill itself: it isn't *.yaml.
+name: skill_regex_matcher
+version: "1.0.0"
+description: "Glob and substring matching, find, replace and split over text"
+author: VAK
+input_schema:
+  type: object
+  required: [action, params]
+  properties:
+    action:
+      type: string
+      description: "One of: find_all, replace, split, extract_patterns and more (see SKILL.md)"
+    params:
+      type: object
+      properties:
+        text: {type: string}
+        pattern: {type: string}
+        replacement: {type: string}
+output_schema:
+  type: object
+  required: [success]
+  properties:
+    success: {type: boolean}
+    error: {type: string}

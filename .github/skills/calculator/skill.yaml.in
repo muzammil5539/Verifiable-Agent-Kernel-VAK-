@@ -1,0 +1,25 @@
+# Manifest template for the calculator skill. `make skills` builds the crate and
+# packages it (examples/package_skills.rs), adding wasm_path and, given a key,
+# the publisher signature. Not loaded as a skill itself: it isn't *.yaml.
+name: skill_calculator
+version: "1.0.0"
+description: "Arithmetic on two numbers, in the WASM sandbox"
+author: VAK
+input_schema:
+  type: object
+  required: [action, params]
+  properties:
+    action:
+      type: string
+      description: "One of: add, subtract, multiply, divide"
+    params:
+      type: object
+      properties:
+        a: {type: number}
+        b: {type: number}
+output_schema:
+  type: object
+  required: [success]
+  properties:
+    success: {type: boolean}
+    error: {type: string}

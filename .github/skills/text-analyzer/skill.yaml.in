@@ -1,0 +1,26 @@
+# Manifest template for the text-analyzer skill. `make skills` builds the crate and
+# packages it (examples/package_skills.rs), adding wasm_path and, given a key,
+# the publisher signature. Not loaded as a skill itself: it isn't *.yaml.
+name: skill_text_analyzer
+version: "1.0.0"
+description: "Word and character counts, frequency, similarity, entropy and summaries of text"
+author: VAK
+input_schema:
+  type: object
+  required: [action, params]
+  properties:
+    action:
+      type: string
+      description: "One of: word_count, char_count, frequency, similarity, entropy, summary (see SKILL.md)"
+    params:
+      type: object
+      properties:
+        text: {type: string}
+        second: {type: string}
+        top_n: {type: integer, minimum: 0}
+output_schema:
+  type: object
+  required: [success]
+  properties:
+    success: {type: boolean}
+    error: {type: string}

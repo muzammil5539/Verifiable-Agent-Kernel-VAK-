@@ -225,6 +225,10 @@ name = "sign_skill"
 required-features = ["wasm"]
 
 [[example]]
+name = "package_skills"
+required-features = ["wasm"]
+
+[[example]]
 name = "cedar_check"
 required-features = ["cedar-analysis"]
 
