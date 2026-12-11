@@ -1,0 +1,237 @@
+# Release: runs when a version tag (v0.4.0, v0.5.0, ...) is pushed.
+#
+# Run it by hand from the Actions tab ("Run workflow") for a dry run: it
+# builds every binary, wheel and the sdist, and publishes nothing.
+#
+# It builds everything, then publishes where it has been set up to. Each
+# publishing job checks for its own setup and skips with a notice when it is
+# missing, so a tag never half-publishes by surprise:
+#
+#   - GitHub release: created as a DRAFT with the binaries, wheels and
+#     checksums. Nothing is public until you press Publish on it.
+#   - crates.io (vak, then vak-cli): needs the CARGO_REGISTRY_TOKEN secret.
+#   - PyPI: needs the PYPI_PUBLISH variable set to "true" and a trusted
+#     publisher on PyPI for this repository, workflow release.yml and
+#     environment pypi.
+#   - Docker image on GHCR (ghcr.io/<owner>/vak): needs the GHCR_PUBLISH
+#     variable set to "true".
+#
+# docs/releasing.md has the steps.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Tag matches the versions
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          cargo_version="$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "vak") | .version')"
+          cli_version="$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "vak-cli") | .version')"
+          py_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)"
+          echo "vak=$cargo_version vak-cli=$cli_version python=$py_version"
+          for v in "$cli_version" "$py_version"; do
+            if [ "$v" != "$cargo_version" ]; then
+              echo "::error::Versions differ: vak $cargo_version, found $v"; exit 1
+            fi
+          done
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if [ "${GITHUB_REF_NAME#v}" != "$cargo_version" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME doesn't match version $cargo_version"; exit 1
+            fi
+            grep -q "^## \[$cargo_version\]" CHANGELOG.md \
+              || { echo "::error::CHANGELOG.md has no [$cargo_version] section"; exit 1; }
+          fi
+          echo "version=$cargo_version" >> "$GITHUB_OUTPUT"
+
+  binaries:
+    name: vak binary (${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked -p vak-cli --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          name="vak-${{ needs.version.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "target/${{ matrix.target }}/release/vak.exe" "dist/$name/"
+            (cd dist && 7z a "$name.zip" "$name" > /dev/null)
+          else
+            cp "target/${{ matrix.target }}/release/vak" "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          fi
+          rm -rf "dist/$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: dist/*
+
+  wheels:
+    name: Python wheels (${{ matrix.os }} ${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64 }
+          - { os: macos-latest, target: aarch64 }
+          - { os: macos-latest, target: x86_64 }
+          - { os: windows-latest, target: x64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --locked --out dist
+          manylinux: "2_28"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}-${{ matrix.target }}
+          path: dist/*.whl
+
+  sdist:
+    name: Python source distribution
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  github-release:
+    name: Draft GitHub release
+    if: github.ref_type == 'tag'
+    needs: [version, binaries, wheels, sdist]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS
+      - name: Release notes from the changelog
+        run: |
+          awk -v v="${{ needs.version.outputs.version }}" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --draft --verify-tag \
+            --title "VAK ${{ needs.version.outputs.version }}" \
+            --notes-file notes.md
+
+  crates-io:
+    name: Publish to crates.io
+    if: github.ref_type == 'tag'
+    needs: [version, binaries]
+    runs-on: ubuntu-latest
+    environment: crates-io
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish vak, then vak-cli
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::notice::CARGO_REGISTRY_TOKEN isn't set; skipping crates.io"; exit 0
+          fi
+          cargo publish --locked -p vak
+          cargo publish --locked -p vak-cli
+
+  pypi:
+    name: Publish to PyPI
+    needs: [version, wheels, sdist]
+    if: github.ref_type == 'tag' && vars.PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  docker:
+    name: Publish the Docker image to GHCR
+    needs: version
+    if: github.ref_type == 'tag' && vars.GHCR_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push
+        run: |
+          image="ghcr.io/$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')/vak"
+          docker build -t "$image:${{ needs.version.outputs.version }}" -t "$image:latest" .
+          docker run --rm "$image:latest" check calculator '{"operation":"add","operands":[1,2]}'
+          docker push "$image:${{ needs.version.outputs.version }}"
+          docker push "$image:latest"
