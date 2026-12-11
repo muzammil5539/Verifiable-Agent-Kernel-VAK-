@@ -232,3 +232,17 @@ fn a_missing_log_is_not_created() {
     assert_eq!(verify.status.code(), Some(1));
     assert!(!dir.path().join("nope.jsonl").exists());
 }
+
+#[test]
+fn without_a_config_file_the_environment_applies() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_vak"))
+        .args(["run", "calculator", ADD])
+        .env("VAK_AUDIT__LOG_PATH", "env-audit.jsonl")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let verify = vak(dir.path(), &["audit", "verify", "--log", "env-audit.jsonl"]);
+    assert_eq!(json(&verify)["entries"], 2);
+}

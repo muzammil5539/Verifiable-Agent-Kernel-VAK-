@@ -96,7 +96,8 @@ enum Command {
 
 #[derive(Args)]
 struct CallArgs {
-    /// Kernel configuration file (YAML or JSON). Defaults apply without one.
+    /// Kernel configuration file (YAML or JSON). Without one, the defaults
+    /// apply, with `VAK_*` environment variables over them.
     #[arg(short, long)]
     config: Option<PathBuf>,
     /// The agent making the call, as a UUID. A new one is made if omitted.
@@ -269,7 +270,8 @@ fn parse_public_key(hex_key: &str) -> Result<VerifyingKey, Failure> {
 fn load_config(path: Option<&Path>) -> Result<KernelConfig, Failure> {
     match path {
         Some(path) => KernelConfig::from_file(path).map_err(|e| Failure::error(e.to_string())),
-        None => Ok(KernelConfig::default()),
+        // No file: the defaults with `VAK_*` environment variables over them.
+        None => Ok(KernelConfig::from_env()),
     }
 }
 

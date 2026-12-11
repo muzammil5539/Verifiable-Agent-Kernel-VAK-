@@ -36,7 +36,7 @@ The refused call is in the log too: every decision is recorded before anything r
 | `vak receipt verify FILE --log LOG --public-key HEX` | Checks that the receipt's head is signed by that key and both its entries are in the log under that head |
 | `vak mcp` | Serves the kernel's MCP server over stdio |
 
-`check`, `run` and `mcp` take `-c FILE` for a kernel config (YAML or JSON). Without one, the defaults apply: deny by default, with the built-in tools allowed. `run` and `mcp` take `--key FILE` for the audit signing key. Without it the key is new on every start, so receipts can't be checked against a key you already trust.
+`check`, `run` and `mcp` take `-c FILE` for a kernel config (YAML or JSON). Without one, the defaults apply (deny by default, with the built-in tools allowed), with `VAK_*` environment variables over them, such as `VAK_AUDIT__LOG_PATH`. `run` and `mcp` take `--key FILE` for the audit signing key. Without it the key is new on every start, so receipts can't be checked against a key you already trust.
 
 ## Exit codes
 
