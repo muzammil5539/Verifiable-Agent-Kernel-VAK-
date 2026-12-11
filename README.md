@@ -22,6 +22,8 @@ Every request passes through one function, `Kernel::execute`, in this order:
 
 The audit log is an RFC 9162 Merkle tree with Ed25519-signed heads, so a third party can check that a decision was made and that nothing was removed or rewritten afterwards. Details are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
+All of that adds about 30 µs to an allowed call with the audit log in memory, and about 0.5 ms with the log flushed to disk on every record ([measurements](docs/performance-tuning.md#performance-characteristics)).
+
 The rules the kernel never relaxes: deny by default, fail closed, record before acting, no fake success (a tool that didn't run is an error), untrusted code only in the sandbox, no `unsafe`.
 
 ## Status
