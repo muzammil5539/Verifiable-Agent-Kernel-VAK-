@@ -38,7 +38,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
     let mut out = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        let mut value = || it.next().map(PathBuf::from).ok_or_else(|| USAGE.to_string());
+        let mut value = || {
+            it.next()
+                .map(PathBuf::from)
+                .ok_or_else(|| USAGE.to_string())
+        };
         match arg.as_str() {
             "--key" => key = Some(value()?),
             "--skills" => skills = value()?,
@@ -56,8 +60,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 fn read_key(path: &Path) -> Result<SigningKey, String> {
-    let secret =
-        std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let secret = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let bytes: [u8; 32] = hex::decode(secret.trim())
         .ok()
         .and_then(|b| b.try_into().ok())
@@ -75,10 +78,7 @@ fn run(args: &Args) -> Result<(), String> {
         .collect();
     crates.sort();
     if crates.is_empty() {
-        return Err(format!(
-            "no skill.yaml.in under {}",
-            args.skills.display()
-        ));
+        return Err(format!("no skill.yaml.in under {}", args.skills.display()));
     }
     for dir in crates {
         let crate_name = dir
@@ -95,7 +95,11 @@ fn run(args: &Args) -> Result<(), String> {
             packaged.name,
             packaged.manifest.display(),
             hex::encode(packaged.module_sha256),
-            if packaged.signed_by.is_some() { ", signed" } else { ", unsigned" }
+            if packaged.signed_by.is_some() {
+                ", signed"
+            } else {
+                ", unsigned"
+            }
         );
     }
     match key {

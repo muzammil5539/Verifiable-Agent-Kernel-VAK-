@@ -38,7 +38,10 @@ fn package_all(out: &Path, key: &SigningKey) -> Vec<String> {
                 module.display()
             );
             package_skill(
-                &repo().join(".github/skills").join(krate).join("skill.yaml.in"),
+                &repo()
+                    .join(".github/skills")
+                    .join(krate)
+                    .join("skill.yaml.in"),
                 &module,
                 out,
                 Some(key),
@@ -59,7 +62,11 @@ async fn kernel(out: &Path, key: &SigningKey, names: &[String]) -> Kernel {
 
 async fn run(kernel: &Kernel, tool: &str, input: serde_json::Value) -> serde_json::Value {
     let response = kernel
-        .execute(&AgentId::new(), &SessionId::new(), ToolRequest::new(tool, input))
+        .execute(
+            &AgentId::new(),
+            &SessionId::new(),
+            ToolRequest::new(tool, input),
+        )
         .await
         .unwrap_or_else(|e| panic!("{tool}: {e}"));
     assert!(response.success, "{tool}: {response:?}");
@@ -99,8 +106,7 @@ async fn every_shipped_skill_runs_signed_through_the_kernel() {
     )
     .await;
     assert_eq!(
-        out["result"],
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        out["result"], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         "{out}"
     );
 
