@@ -57,7 +57,7 @@ Features outside the core are opt-in: `reasoner`, `swarm`, `integrations`, `dash
 
 The `vak` command line tool runs calls through the kernel, verifies audit logs and receipts, and serves the MCP server: `cargo install --path cli`. See [cli/README.md](cli/README.md).
 
-The Python SDK is built with maturin: `pip install maturin && maturin develop`. See [docs/python-sdk.md](docs/python-sdk.md).
+The Python SDK (`verifiable-agent-kernel` on PyPI once released, `import vak`) is built with maturin: `pip install maturin && maturin develop`. See [docs/python-sdk.md](docs/python-sdk.md).
 
 ## Try it
 

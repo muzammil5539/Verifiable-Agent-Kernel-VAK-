@@ -101,7 +101,7 @@ cargo build -p calculator --target wasm32-unknown-unknown --release
 ```bash
 pip install maturin>=1.4
 python --version   # Requires 3.9+
-maturin develop --features python
+maturin develop
 ```
 
 ---
@@ -372,11 +372,11 @@ kernel.register_agent(AgentConfig(
 **Solution**:
 ```bash
 # Build with maturin
-maturin develop --features python
+maturin develop
 
 # Or install from wheel
-maturin build --release --features python
-pip install target/wheels/vak-*.whl
+maturin build --release
+pip install target/wheels/verifiable_agent_kernel-*.whl
 ```
 
 ### `ImportError: libvak.so: cannot open shared object file`
@@ -401,7 +401,7 @@ sudo ldconfig
 ```bash
 # The SDK includes py.typed and .pyi stubs
 # Ensure the package is installed properly
-pip install -e ./python
+maturin develop   # run from the repository root
 mypy --strict your_script.py
 ```
 

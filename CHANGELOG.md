@@ -35,6 +35,8 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 - **The Python SDK builds one abi3 wheel per platform**, for Python 3.9 and
   up. The install docs no longer say `pip install vak` (an unrelated PyPI
   project) or `pip install -e ./python` (there is no `pyproject.toml` there).
+- **The Python package is named `verifiable-agent-kernel`** (it was `vak`, which
+  is taken on PyPI by an unrelated project). The import is still `import vak`.
 
 ### Removed
 - **The Helm chart, the Kustomize manifests and `docker-compose.yml`.** They

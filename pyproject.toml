@@ -3,7 +3,7 @@ requires = ["maturin>=1.4,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "vak"
+name = "verifiable-agent-kernel"
 version = "0.4.0"
 description = "Verifiable Agent Kernel - Secure, policy-enforced AI agent execution with audit logging"
 readme = "README.md"

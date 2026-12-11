@@ -39,10 +39,17 @@ python -c "from vak import VakKernel; print(VakKernel())"
 
 ### From PyPI
 
-Not published yet. The `vak` name on PyPI belongs to an unrelated project, so
-the SDK will be published under another distribution name; `import vak` stays
-the same. Until then, install from source as above or from a wheel attached to
-a GitHub release.
+Not published yet. Once it is, the package is `verifiable-agent-kernel` (the
+name `vak` on PyPI belongs to an unrelated project), and the import stays
+`vak`:
+
+```bash
+pip install verifiable-agent-kernel
+python -c "import vak"
+```
+
+Until then, install from source as above or from a wheel attached to a GitHub
+release.
 
 ---
 
@@ -598,7 +605,7 @@ cargo test --features python
 maturin build --release
 
 # The wheel is in target/wheels/
-pip install target/wheels/vak-*.whl
+pip install target/wheels/verifiable_agent_kernel-*.whl
 ```
 
 ---

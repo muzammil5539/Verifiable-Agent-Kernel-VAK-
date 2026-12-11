@@ -12,7 +12,7 @@ the draft.
 |---|---|---|
 | GitHub release (draft) | `vak-<version>-<target>.tar.gz` / `.zip`, wheels, sdist, `SHA256SUMS` | nothing |
 | crates.io | `vak` (library), then `vak-cli` (the `vak` command) | `CARGO_REGISTRY_TOKEN` secret |
-| PyPI | the name in `pyproject.toml` (`import vak` either way) | trusted publisher + `PYPI_PUBLISH` variable |
+| PyPI | `verifiable-agent-kernel` (`import vak`) | trusted publisher + `PYPI_PUBLISH` variable |
 | GitHub Container Registry | `ghcr.io/<owner>/vak:<version>` and `:latest` | `GHCR_PUBLISH` variable |
 
 A registry that isn't set up is skipped, never half-done. You can set them up
@@ -20,13 +20,12 @@ one at a time across releases.
 
 ## One-time setup
 
-### 1. Pick the PyPI name
+### 1. PyPI name
 
-`vak` is taken on PyPI by an unrelated project, so the distribution needs
-another name. Change `name` under `[project]` in `pyproject.toml`. The import
-name stays `vak` whatever the distribution is called (`pip install vak-kernel`,
-then `import vak`). Add the `pip install` line to `README.md` and
-`docs/python-sdk.md` to match.
+The distribution is called `verifiable-agent-kernel` (`name` under
+`[project]` in `pyproject.toml`), because `vak` on PyPI belongs to an
+unrelated project. The import name is still `vak`:
+`pip install verifiable-agent-kernel`, then `import vak`.
 
 ### 2. crates.io
 
@@ -44,7 +43,7 @@ crates.io names are permanent and versions can't be deleted, only yanked.
 ### 3. PyPI
 
 1. On PyPI, Your projects, Publishing, Add a new pending publisher:
-   - PyPI project name: the name from step 1
+   - PyPI project name: `verifiable-agent-kernel`
    - Owner: `muzammil5539`
    - Repository name: `Verifiable-Agent-Kernel-VAK-`
    - Workflow name: `release.yml`
