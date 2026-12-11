@@ -94,7 +94,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-More in `examples/`: `basic_agent.rs`, `policy_demo.rs`, `sign_skill.rs`, `cedar_check.rs`, and the Python scripts.
+More in `examples/`: `basic_agent.rs`, `policy_demo.rs`, `sign_skill.rs`, `cedar_check.rs`, and the Python scripts. `examples/integrations/` puts the tools of LangGraph, the OpenAI Agents SDK and the Claude Agent SDK behind the kernel; see [Agent frameworks](docs/integrations.md).
 
 The kernel reads the policy files listed in `policy.policy_paths`. A YAML rules file looks like this; a call no rule permits is denied, and a `forbid` beats any `permit`:
 

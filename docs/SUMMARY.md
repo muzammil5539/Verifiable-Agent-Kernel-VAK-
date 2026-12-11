@@ -6,6 +6,7 @@
 
 - [The vak command](cli.md)
 - [Python SDK](python-sdk.md)
+- [Agent frameworks](integrations.md)
 - [Deploying](production-deployment.md)
 - [Security hardening](security-hardening.md)
 - [Performance tuning](performance-tuning.md)

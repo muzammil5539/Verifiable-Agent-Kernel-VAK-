@@ -145,6 +145,14 @@ Without the native module (`maturin develop`), `execute_tool` raises
 
 ---
 
+### Running your own Python functions through the kernel
+
+`kernel.guard(agent_id)` wraps a function so every call goes through policy,
+budget and the audit log, and a refused call never runs it.
+`kernel.register_tool(name, func)` does the registering alone. See
+[Agent frameworks](integrations.md) for LangGraph, the OpenAI Agents SDK and
+the Claude Agent SDK.
+
 ## Migrating the Python package from 0.1 to 1.0
 
 This is the version of the `vak` Python package (`pyproject.toml`), not the
