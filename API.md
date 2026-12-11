@@ -186,7 +186,7 @@ registry.suspend(&agent_id, "key rotated").await?;  // refused from the next req
 | `AgentRegistry` | `InMemoryAgentRegistry` (unknown agents get an anonymous record) | `security.require_registered_agents` refuses unknown agents |
 | `Budget` | `AgentRateBudget::per_minute(n)` | `security.enable_rate_limiting`, `security.max_requests_per_minute` |
 | `PolicyDecisionPoint` | `CedarPolicy` (feature `cedar`), `EnforcerPolicy` (YAML) or `ConfigPolicy`; `DenyAll` if configured policies don't load | `policy.format`, `policy.policy_paths`, `policy.cedar_schema` |
-| `Guard` | none | `KernelBuilder::with_guard`; `policy.min_assurance` requires a guard's pass |
+| `Guard` | none | `KernelBuilder::with_guard`; `policy.constitution`, `policy.datalog` and `policy.prompt_injection` add the built-in ones (ADR 0021); `policy.min_assurance` requires a guard's pass |
 | `AuditLog` | `FileAuditLog` (JSONL) or `SqliteAuditLog`, else `MemoryAuditLog` | `audit.log_path`, `audit.format` (`jsonl` or `sqlite`) |
 
 ### Guards and assurance levels
@@ -223,6 +223,21 @@ let kernel = Kernel::builder(config)
     .build()
     .await?;
 ```
+
+Three built-in guards can be turned on by configuration instead (ADR 0021), so a
+kernel from `Kernel::new` or a config file can run them. They run in this order, before
+any guard added with `with_guard`:
+
+```yaml
+policy:
+  constitution: true        # ConstitutionGuard, enforced (ADR 0018)
+  datalog: true             # DatalogGuard, enforced; feature `reasoner` (ADR 0020)
+  prompt_injection:         # PromptInjectionGuard, heuristic; feature `reasoner` (ADR 0019)
+    block_threshold: 0.8
+```
+
+None of them passes, so none meets a `min_assurance` floor. `datalog` or
+`prompt_injection` in a build without `reasoner` is a configuration error.
 
 `policy.min_assurance` maps tool-name patterns to the level a guard must have passed a
 call at:
@@ -398,7 +413,7 @@ config.validate()?;
 |--------|------------|
 | `SecurityConfig` | `enable_sandboxing`, `require_signed_requests`, `allowed_tools`, `blocked_tools`, `enable_rate_limiting`, `max_requests_per_minute` |
 | `AuditConfig` | `enabled`, `log_level`, `log_path`, `format`, `include_bodies`, `max_log_size_bytes`, `retention_count` (the last two don't apply to the kernel's log, which is never rotated) |
-| `PolicyConfig` | `enabled`, `default_decision`, `policy_paths`, `format` (`yaml` or `cedar`), `cedar_schema`, `enable_caching`, `cache_ttl_seconds`, `min_assurance` (tool pattern to `Assurance`, ADR 0013), `labels` (`LabelConfig`: `enabled`, `sources`, `external`; ADR 0014) |
+| `PolicyConfig` | `enabled`, `default_decision`, `policy_paths`, `format` (`yaml` or `cedar`), `cedar_schema`, `enable_caching`, `cache_ttl_seconds`, `min_assurance` (tool pattern to `Assurance`, ADR 0013), `labels` (`LabelConfig`: `enabled`, `sources`, `external`; ADR 0014), `constitution` (ADR 0018), `datalog` and `prompt_injection` (`PromptInjectionSettings`: `risk_threshold`, `block_threshold`, `allowlist_patterns`, `custom_patterns`, `max_input_length`; feature `reasoner`, ADR 0021) |
 | `ResourceConfig` | `max_memory_mb`, `max_cpu_time_ms`, `max_connections`, `max_request_size_bytes`, `max_response_size_bytes` |
 
 **Defaults:**

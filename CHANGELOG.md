@@ -12,6 +12,16 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 `docs/adr/0003-admit-budget-record-outcome-pipeline-stages.md` for the decision records.
 
 ### Added
+- Configuration keys for the reasoner guards (docs/adr/0021).
+  - **`policy.datalog`** adds `DatalogGuard` over the built-in rules, and
+    **`policy.prompt_injection`** adds `PromptInjectionGuard` with its thresholds,
+    allowlist, custom patterns and input limit (`kernel::config::PromptInjectionSettings`).
+    Kernels from `Kernel::new` or a config file, such as the Python SDK's, can now run
+    them.
+  - **Order.** Configured guards run constitution, Datalog, prompt injection, then the
+    embedder's.
+  - **Fail closed.** Either key without the `reasoner` feature, a threshold outside
+    `0.0..=1.0`, an uncompilable pattern or an unknown field refuses to build.
 - Datalog safety rules on Ascent, and on the request path (docs/adr/0020, finding V3).
   - **The engine.** The nine built-in rules of `reasoner::datalog::SafetyEngine` are
     an Ascent program evaluated to a fixpoint, no longer Rust closures. Directory

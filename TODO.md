@@ -166,20 +166,23 @@ request path. In order of leverage:
          decoded argument strings, keys included, and denies arguments too
          long to read. Truncation cuts at a character boundary, and an
          allowlisted span exempts only the matches it contains (finding R6).
-         Still to do: a `policy.prompt_injection` key, so `Kernel::new` users
-         can turn it on.
+         `policy.prompt_injection` turns it on for `Kernel::new` and
+         config-file users (ADR 0021).
       3. [x] **Datalog on Ascent (V3)**, as an Enforced guard (ADR 0020):
          `DatalogGuard`. The nine built-in rules are an Ascent program
          (recursion, stratified negation, a `max` aggregate). Endpoints match
          by host and path, and restricted tools by leading words. It abstains,
          never passes, and denies a call whose target it can't read. Next:
          rules over a plan's actions (read a secret, then call out), and a
-         `permitted` relation so it can pass.
+         `permitted` relation so it can pass. `policy.datalog` turns it on
+         from configuration (ADR 0021); mapping tools to actions still
+         needs the builder.
 
       None of the three passes, so a `min_assurance` floor still needs an
       embedder's guard that checks positively; until one is added, it refuses
       its tools. The Python
-      SDK and `VakRuntime` build kernels with `Kernel::new` and can't add guards.
+      SDK and `VakRuntime` build kernels with `Kernel::new`: they can turn the three
+      built-in guards on from configuration (ADR 0021), but can't add their own.
       Any floor in their config file therefore refuses every matching call.
 - [ ] **Information-flow labels, the rest of §4.4.** Slice 2d (ADR 0014) tracks
       labels and gives them to YAML policies and guards, and Cedar policies read
