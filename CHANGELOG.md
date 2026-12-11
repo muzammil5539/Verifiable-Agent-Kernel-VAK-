@@ -20,6 +20,7 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
   the crate always declared; the skill crates are dual-licensed to match.
 
 ### Added
+- The `vak` command line tool (`cli/`, crate `vak-cli`): `keygen`, `pubkey`, `check`, `run`, `audit verify`, `audit head`, `receipt verify` and `mcp`, which serves the kernel's MCP server over stdio. Every command goes through `Kernel`, with distinct exit codes for refused calls, failed tools and failed verification.
 - The five WASM skills ship for real.
   - **`make skills`** builds the crates under `.github/skills/` and packages each one
     from its `skill.yaml.in` template into `target/skills/<name>/` with

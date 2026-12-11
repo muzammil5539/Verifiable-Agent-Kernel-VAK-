@@ -68,6 +68,14 @@ jobs:
       - name: Run integration tests
         run: cargo test --test '*' --features full --verbose
 
+      # The vak command line tool is its own workspace crate.
+      - name: Lint the vak CLI
+        if: matrix.rust == 'stable'
+        run: cargo clippy -p vak-cli --all-targets --all-features -- -D warnings
+
+      - name: Test the vak CLI
+        run: cargo test -p vak-cli --all-features --verbose
+
       # Cedar policy proofs (docs/adr/0009) need the cvc5 1.3.1 solver,
       # pinned by checksum.
       - name: Install cvc5 1.3.1

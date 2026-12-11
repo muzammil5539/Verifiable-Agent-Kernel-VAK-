@@ -1,0 +1,64 @@
+# vak
+
+The command line tool for the [Verifiable Agent Kernel](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-). It runs agent tool calls through the kernel, checks what the kernel recorded, and serves the kernel's MCP server. Every command goes through the same `Kernel` the library exposes, built from the same config file, so the tool decides nothing on its own.
+
+## Install
+
+```bash
+cargo install --path cli            # from a clone of the repository
+```
+
+## Try it
+
+```bash
+vak keygen audit.key > audit.pub     # the key that signs the audit log's tree heads
+printf 'audit:\n  log_path: audit.jsonl\n' > vak.yaml
+
+vak run -c vak.yaml --key audit.key calculator '{"operation":"add","operands":[2,3]}' > receipt.json
+vak run -c vak.yaml --key audit.key shell '{"cmd":"rm -rf /"}'     # refused: exit 3
+
+vak audit verify --log audit.jsonl
+vak receipt verify receipt.json --log audit.jsonl --public-key "$(cat audit.pub)"
+```
+
+The refused call is in the log too: every decision is recorded before anything runs.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `vak keygen FILE` | Writes a new Ed25519 secret key (hex, mode 0600, never overwritten) and prints its public key |
+| `vak pubkey FILE` | Prints the public key of a secret key file |
+| `vak check TOOL [ARGS]` | The policy's decision for a call, without running it or recording it |
+| `vak run TOOL [ARGS]` | Runs one call through `Kernel::execute` and prints the response with its receipt |
+| `vak audit verify --log LOG` | Verifies every entry of a JSONL or SQLite log and prints its size and Merkle root |
+| `vak audit head --log LOG --key KEY` | Signs the log's current tree head, to publish it |
+| `vak receipt verify FILE --log LOG --public-key HEX` | Checks that the receipt's head is signed by that key and both its entries are in the log under that head |
+| `vak mcp` | Serves the kernel's MCP server over stdio |
+
+`check`, `run` and `mcp` take `-c FILE` for a kernel config (YAML or JSON). Without one, the defaults apply: deny by default, with the built-in tools allowed. `run` and `mcp` take `--key FILE` for the audit signing key. Without it the key is new on every start, so receipts can't be checked against a key you already trust.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success, or the call was allowed |
+| 1 | Error, such as a bad config, a missing file or bad JSON |
+| 2 | Bad command line |
+| 3 | The call was refused by policy or a guard |
+| 4 | The call was allowed, ran, and the tool reported failure |
+| 5 | A log or receipt failed verification |
+
+## Use it from an MCP client
+
+```json
+{
+  "mcpServers": {
+    "vak": { "command": "vak", "args": ["mcp", "-c", "/path/to/vak.yaml", "--key", "/path/to/audit.key"] }
+  }
+}
+```
+
+## License
+
+MIT or Apache-2.0, at your option.

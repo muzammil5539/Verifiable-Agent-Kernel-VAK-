@@ -55,6 +55,8 @@ cargo build --features full           # everything except the Python bindings
 
 Features outside the core are opt-in: `reasoner`, `swarm`, `integrations`, `dashboard`, `cedar`, `cedar-analysis`, `experimental-zk`, `python`. See [ARCHITECTURE.md](ARCHITECTURE.md) for what each enables.
 
+The `vak` command line tool runs calls through the kernel, verifies audit logs and receipts, and serves the MCP server: `cargo install --path cli`. See [cli/README.md](cli/README.md).
+
 The Python SDK is built with maturin: `pip install -e ./python`. See [docs/python-sdk.md](docs/python-sdk.md).
 
 ## Quick start
@@ -118,6 +120,7 @@ cargo build -p calculator --target wasm32-unknown-unknown --release
 | `src/kernel`, `policy`, `audit`, `secrets` | The trusted core |
 | `src/sandbox` | Wasmtime sandbox and skill registry |
 | `src/memory`, `reasoner`, `swarm`, `integrations`, `llm` | Modules outside the core |
+| `cli/` | The `vak` command line tool |
 | `python/` | Python SDK over the native module |
 | `policies/` | Example YAML and Cedar policies |
 | `agents/`, `instructions/`, `prompts/`, `protocols/` | Agent definitions used to develop VAK and to run its runtime agents |
