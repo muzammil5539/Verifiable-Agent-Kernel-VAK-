@@ -54,10 +54,12 @@ The refused call is in the log too: every decision is recorded before anything r
 ```json
 {
   "mcpServers": {
-    "vak": { "command": "vak", "args": ["mcp", "-c", "/path/to/vak.yaml", "--key", "/path/to/audit.key"] }
+    "vak": { "command": "vak", "args": ["mcp", "-c", "/path/to/vak.yaml", "--key", "/path/to/audit.key", "--agent", "claude-desktop"] }
   }
 }
 ```
+
+`--agent` names the agent every call from that client runs as, so its budget, labels and audit records stay with it. A tool call can't pick another agent: one that sends a different `agent_id` is refused. Give each client its own `vak mcp` with its own `--agent`. Without `--agent`, calls run as `anonymous`.
 
 ## License
 

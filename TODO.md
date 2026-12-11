@@ -193,9 +193,9 @@ request path. In order of leverage:
          labelled more precisely than the whole context. Then `context.integrity`
          and `context.args_integrity` become different labels.
       3. **The AgentDojo harness** (Phase 2's exit criterion).
-      4. **MCP agent identity.** The gateway takes `agent_id` from the calling
-         model, so a client can shed its label (and its budget) by renaming
-         itself. Bind it to the connection, or require registered agents.
+      4. ~~**MCP agent identity.**~~ Done: the agent is bound to the server
+         (`create_vak_mcp_server_for_agent`, `vak mcp --agent`), and a call
+         that names another agent is refused.
       5. **Labels are never forgotten.** Each agent's label lives as long as the
          kernel; an embedder that mints an agent per task keeps one per task.
 - [ ] **Signed S3 uploads (finding K12).** `S3AuditBackend` and

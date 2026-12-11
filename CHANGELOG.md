@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- MCP: the agent is bound to the server instead of taken from each tool call. Before, a client could send a new `agent_id` to get a fresh budget, drop its information-flow label and split its audit trail. `vak mcp` takes `--agent NAME` (default `anonymous`), and `create_vak_mcp_server_for_agent` does the same in the library. A call that sends a different `agent_id` is refused before policy or a skill sees it; naming the bound agent, by name or UUID, still works. `agent_id` is gone from the tools' input schemas.
+
+### Changed
+
+- `VerifyPlanToolHandler` is now a struct with `new(agent)` and `Default`, not a unit struct. `ExecuteSkillToolHandler::for_agent(kernel, agent)` is new; `new(kernel)` acts for `anonymous`.
+
 ## [0.4.0] - 2026-12-12
 
 The first public release. VAK checks every tool call an agent proposes against

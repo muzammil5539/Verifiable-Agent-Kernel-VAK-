@@ -51,12 +51,14 @@ Install the binary with `cargo install --path cli`, then point your MCP client a
 ```json
 {
   "mcpServers": {
-    "vak": { "command": "vak", "args": ["mcp", "-c", "/etc/vak/vak.yaml", "--key", "/etc/vak/audit.key"] }
+    "vak": { "command": "vak", "args": ["mcp", "-c", "/etc/vak/vak.yaml", "--key", "/etc/vak/audit.key", "--agent", "claude-desktop"] }
   }
 }
 ```
 
 The client starts one `vak mcp` process per session and talks to it over stdin and stdout. Every `execute_skill` call goes through `Kernel::execute`, so it is decided by policy and recorded before it runs.
+
+The process acts for the agent named by `--agent` (default `anonymous`). Tool calls can't choose another agent: a call that sends a different `agent_id` is refused before policy sees it, so a client can't rename itself to get a fresh budget or drop its label. Give each client its own `--agent`.
 
 ## Docker
 
