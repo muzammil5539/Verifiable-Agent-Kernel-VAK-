@@ -21,6 +21,7 @@ pub mod epoch_config;
 pub mod epoch_ticker;
 pub mod host_funcs;
 pub mod marketplace;
+pub mod packaging;
 pub mod pooling;
 #[cfg(feature = "reasoner")]
 pub mod reasoning_host;
