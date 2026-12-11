@@ -3,7 +3,7 @@ name = "text-analyzer"
 version = "0.1.0"
 edition = "2021"
 description = "Text analysis skill for VAK - word count, character frequency, similarity"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 
 [lib]
 crate-type = ["cdylib"]

@@ -3,7 +3,7 @@ name = "json-validator"
 version = "0.1.0"
 edition = "2021"
 description = "JSON validation and transformation skill for VAK"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 
 [lib]
 crate-type = ["cdylib"]

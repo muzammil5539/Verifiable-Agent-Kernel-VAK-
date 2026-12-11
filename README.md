@@ -2,7 +2,7 @@
 
 A Rust library that sits between an LLM-driven agent and the outside world. For every tool call an agent proposes, VAK checks it against policy, writes the decision to a tamper-evident log before the call runs, and returns a receipt that anyone can verify without trusting the kernel.
 
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](Cargo.toml)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/rust-1.97%2B-orange.svg)](https://www.rust-lang.org/)
 
 Think of it as the checkpoint at a building's door. The agent can ask for anything, but every request is checked against the guest list, written in a ledger that can't be edited, and only then let through.
@@ -150,7 +150,9 @@ Commit messages follow Conventional Commits ([CONTRIBUTING.md](CONTRIBUTING.md))
 
 ## License
 
-MIT or Apache-2.0, at your option, as declared in `Cargo.toml`.
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in VAK, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
 ## Prior work
 

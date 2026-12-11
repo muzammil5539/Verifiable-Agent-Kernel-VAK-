@@ -3,7 +3,7 @@ name = "crypto-hasher"
 version = "0.1.0"
 edition = "2021"
 description = "Cryptographic hashing skill for VAK - supports SHA-256, SHA-512, and BLAKE3"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 
 [lib]
 crate-type = ["cdylib"]
