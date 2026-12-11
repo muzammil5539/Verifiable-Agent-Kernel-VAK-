@@ -652,8 +652,48 @@ impl ToolHandler for SimpleToolHandler {
     }
 }
 
-/// VAK verify_plan tool handler - integrates with the SafetyEngine
-pub struct VerifyPlanToolHandler;
+/// The agent an MCP server acts for when none is given.
+pub const DEFAULT_MCP_AGENT: &str = "anonymous";
+
+/// Checks the `agent_id` a caller sent against the agent the server is
+/// bound to. An empty `agent_id`, the same name, or a name or UUID that maps
+/// to the same [`AgentId`] is accepted; anything else is refused, so a client
+/// can't rename itself to shed its budget, labels or audit trail.
+fn check_claimed_agent(bound: &str, claimed: &str) -> Result<(), String> {
+    if claimed.is_empty() || claimed == bound || mcp_agent_id(claimed) == mcp_agent_id(bound) {
+        Ok(())
+    } else {
+        Err(format!(
+            "this server acts for agent '{bound}', so agent_id '{claimed}' is refused; \
+             the agent is set when the server starts (vak mcp --agent), not per call"
+        ))
+    }
+}
+
+/// VAK verify_plan tool handler - integrates with the SafetyEngine.
+///
+/// The agent the plan is checked for is the one the server was started for,
+/// not one the caller names.
+#[derive(Debug, Clone)]
+pub struct VerifyPlanToolHandler {
+    agent: String,
+}
+
+impl VerifyPlanToolHandler {
+    /// A handler that checks plans for the agent named `agent`.
+    #[must_use]
+    pub fn new(agent: impl Into<String>) -> Self {
+        Self {
+            agent: agent.into(),
+        }
+    }
+}
+
+impl Default for VerifyPlanToolHandler {
+    fn default() -> Self {
+        Self::new(DEFAULT_MCP_AGENT)
+    }
+}
 
 #[async_trait::async_trait]
 impl ToolHandler for VerifyPlanToolHandler {
@@ -680,13 +720,16 @@ impl ToolHandler for VerifyPlanToolHandler {
             });
         }
 
+        if let Err(text) = check_claimed_agent(&self.agent, &params.agent_id) {
+            return Ok(ToolCallResult {
+                content: vec![ContentItem::Text { text }],
+                is_error: true,
+            });
+        }
+
         // Build a SafetyEngine and verify the plan
         let mut engine = crate::reasoner::datalog::SafetyEngine::new();
-        let agent_id = if params.agent_id.is_empty() {
-            "anonymous"
-        } else {
-            &params.agent_id
-        };
+        let agent_id = self.agent.as_str();
 
         // Build action-target pairs from plan steps and optional targets
         let plan_pairs: Vec<(&str, &str)> = params
@@ -777,10 +820,6 @@ impl ToolHandler for VerifyPlanToolHandler {
                         "items": {"type": "string"},
                         "description": "List of planned actions to verify"
                     },
-                    "agent_id": {
-                        "type": "string",
-                        "description": "Agent identifier for context-aware checking"
-                    },
                     "targets": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -805,21 +844,33 @@ impl ToolHandler for VerifyPlanToolHandler {
 /// The Datalog safety engine is consulted first, as before, and can only
 /// refuse a call the kernel would otherwise decide.
 ///
-/// MCP clients name agents with free-form strings. A string that is a UUID
-/// is used as the [`AgentId`]; any other string, including the default
-/// "anonymous", is mapped to a fixed UUID derived from it
-/// ([`mcp_agent_id`]), so the kernel's per-agent budgets and audit records
-/// follow the name. Each call is its own session.
+/// Every call runs as the agent the handler was made for, which whoever
+/// starts the server chooses (`vak mcp --agent NAME`), never the caller. A
+/// caller may still send `agent_id`, but a call that names another agent is
+/// refused, so a client can't shed its budget, labels or audit trail by
+/// renaming itself. A name that is a UUID is used as the [`AgentId`]; any
+/// other name, including the default "anonymous", is mapped to a fixed UUID
+/// derived from it ([`mcp_agent_id`]). Each call is its own session.
 #[derive(Debug, Clone)]
 pub struct ExecuteSkillToolHandler {
     kernel: Arc<Kernel>,
+    agent: String,
 }
 
 impl ExecuteSkillToolHandler {
-    /// A handler that runs skills on `kernel`.
+    /// A handler that runs skills on `kernel` as [`DEFAULT_MCP_AGENT`].
     #[must_use]
     pub fn new(kernel: Arc<Kernel>) -> Self {
-        Self { kernel }
+        Self::for_agent(kernel, DEFAULT_MCP_AGENT)
+    }
+
+    /// A handler that runs skills on `kernel` as the agent named `agent`.
+    #[must_use]
+    pub fn for_agent(kernel: Arc<Kernel>, agent: impl Into<String>) -> Self {
+        Self {
+            kernel,
+            agent: agent.into(),
+        }
     }
 }
 
@@ -863,13 +914,13 @@ impl ToolHandler for ExecuteSkillToolHandler {
             })
         };
 
+        if let Err(text) = check_claimed_agent(&self.agent, &params.agent_id) {
+            return failed(text);
+        }
+
         // Safety check before execution
         let mut safety_engine = crate::reasoner::datalog::SafetyEngine::new();
-        let agent_name = if params.agent_id.is_empty() {
-            "anonymous"
-        } else {
-            &params.agent_id
-        };
+        let agent_name = self.agent.as_str();
 
         let verdict =
             safety_engine.check_action_with_agent("execute_skill", &params.skill_id, agent_name);
@@ -923,10 +974,6 @@ impl ToolHandler for ExecuteSkillToolHandler {
                     "input": {
                         "type": "object",
                         "description": "Input data for the skill"
-                    },
-                    "agent_id": {
-                        "type": "string",
-                        "description": "Agent identifier for safety context"
                     }
                 },
                 "required": ["skill_id"]
@@ -937,18 +984,28 @@ impl ToolHandler for ExecuteSkillToolHandler {
 
 // Factory Functions
 
-/// Create a fully configured MCP server with VAK tools. `execute_skill`
-/// runs skills through `kernel`.
+/// Create a fully configured MCP server with VAK tools, acting for
+/// [`DEFAULT_MCP_AGENT`]. `execute_skill` runs skills through `kernel`.
 pub async fn create_vak_mcp_server(kernel: Arc<Kernel>) -> McpServer {
+    create_vak_mcp_server_for_agent(kernel, DEFAULT_MCP_AGENT).await
+}
+
+/// Create a fully configured MCP server with VAK tools, acting for the
+/// agent named `agent` (a UUID, or a name mapped by [`mcp_agent_id`]).
+///
+/// The agent is bound to the server, and so to the one client a stdio
+/// server talks to: tool calls can't choose another. Start one server per
+/// agent.
+pub async fn create_vak_mcp_server_for_agent(kernel: Arc<Kernel>, agent: &str) -> McpServer {
     let config = McpConfig::default();
     let server = McpServer::new(config);
 
     // Register VAK tools
     server
-        .register_tool_handler(Arc::new(VerifyPlanToolHandler))
+        .register_tool_handler(Arc::new(VerifyPlanToolHandler::new(agent)))
         .await;
     server
-        .register_tool_handler(Arc::new(ExecuteSkillToolHandler::new(kernel)))
+        .register_tool_handler(Arc::new(ExecuteSkillToolHandler::for_agent(kernel, agent)))
         .await;
 
     // Register VAK resources

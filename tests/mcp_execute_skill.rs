@@ -1,15 +1,18 @@
-//! MCP `execute_skill` runs skills through `Kernel::execute` (finding I3).
+//! MCP `execute_skill` runs skills through `Kernel::execute` (finding I3),
+//! as the agent the server was started for.
 //!
 //! These fail if the tool reports success for a skill that didn't run, if
-//! it runs a skill the kernel's policy refuses, or if a call it makes
-//! leaves no record in the kernel's audit log.
+//! it runs a skill the kernel's policy refuses, if a call it makes leaves no
+//! record in the kernel's audit log, or if a caller can pick its own agent.
 
 #![cfg(all(feature = "integrations", feature = "wasm"))]
 
 use std::path::Path;
 use std::sync::Arc;
 
-use vak::integrations::mcp::{create_vak_mcp_server, mcp_agent_id, JsonRpcRequest, McpServer};
+use vak::integrations::mcp::{
+    create_vak_mcp_server_for_agent, mcp_agent_id, JsonRpcRequest, McpServer,
+};
 use vak::kernel::types::{AgentId, PolicyDecision};
 use vak::kernel::{Kernel, KernelConfig};
 use vak::sandbox::SkillRegistry;
@@ -31,8 +34,13 @@ const ECHO_WAT: &str = r#"
 "#;
 
 /// A kernel that knows the skills `wasm_echo` and `blocked_echo` (the same
-/// module) and blocks the second, and an MCP server over it.
+/// module) and blocks the second, and an MCP server over it acting for
+/// `claude-desktop`.
 async fn server(dir: &Path) -> (Arc<Kernel>, McpServer) {
+    server_with(dir, KernelConfig::default()).await
+}
+
+async fn server_with(dir: &Path, mut config: KernelConfig) -> (Arc<Kernel>, McpServer) {
     let mut registry = SkillRegistry::new_permissive_dev(dir.to_path_buf());
     std::fs::write(dir.join("echo.wat"), ECHO_WAT).unwrap();
     for name in ["wasm_echo", "blocked_echo"] {
@@ -48,7 +56,6 @@ async fn server(dir: &Path) -> (Arc<Kernel>, McpServer) {
         .unwrap();
         registry.load_skill(&manifest).unwrap();
     }
-    let mut config = KernelConfig::default();
     config.security.allowed_tools.push("wasm_echo".to_string());
     config
         .security
@@ -61,18 +68,23 @@ async fn server(dir: &Path) -> (Arc<Kernel>, McpServer) {
             .await
             .unwrap(),
     );
-    let server = create_vak_mcp_server(kernel.clone()).await;
+    let server = create_vak_mcp_server_for_agent(kernel.clone(), "claude-desktop").await;
     (kernel, server)
 }
 
 /// Calls `execute_skill` and returns the tool result's text and `isError`.
 async fn execute_skill(server: &McpServer, arguments: serde_json::Value) -> (String, bool) {
+    call_tool(server, "execute_skill", arguments).await
+}
+
+/// Calls the tool `name` and returns the tool result's text and `isError`.
+async fn call_tool(server: &McpServer, name: &str, arguments: serde_json::Value) -> (String, bool) {
     let response = server
         .handle_request(JsonRpcRequest {
             jsonrpc: "2.0".to_string(),
             id: serde_json::json!(1),
             method: "tools/call".to_string(),
-            params: serde_json::json!({"name": "execute_skill", "arguments": arguments}),
+            params: serde_json::json!({"name": name, "arguments": arguments}),
         })
         .await;
     let result = response.result.unwrap();
@@ -87,19 +99,15 @@ async fn a_skill_runs_through_the_kernel_and_returns_its_receipt() {
 
     let (text, is_error) = execute_skill(
         &server,
-        serde_json::json!({
-            "skill_id": "wasm_echo",
-            "input": {"x": 1},
-            "agent_id": "claude-desktop",
-        }),
+        serde_json::json!({"skill_id": "wasm_echo", "input": {"x": 1}}),
     )
     .await;
     assert!(!is_error, "{text}");
     let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(answer["result"], serde_json::json!({"x": 1}));
 
-    // The kernel decided and recorded it, under the agent the name maps to,
-    // and the receipt points at those records.
+    // The kernel decided and recorded it, under the agent the server was
+    // started for, and the receipt points at those records.
     let log = kernel.get_audit_log().await;
     assert_eq!(log.len(), 2, "a decision leaf and an outcome leaf");
     assert!(log
@@ -154,4 +162,77 @@ fn agent_names_map_to_stable_ids() {
     assert_ne!(mcp_agent_id("claude-desktop"), mcp_agent_id("anonymous"));
     let uuid = "0190f5a0-0000-7000-8000-000000000001";
     assert_eq!(mcp_agent_id(uuid), AgentId::parse(uuid).unwrap());
+}
+
+#[tokio::test]
+async fn a_caller_cannot_rename_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kernel, server) = server(dir.path()).await;
+
+    let (text, is_error) = execute_skill(
+        &server,
+        serde_json::json!({"skill_id": "wasm_echo", "input": {"x": 1}, "agent_id": "someone-else"}),
+    )
+    .await;
+    assert!(is_error, "{text}");
+    assert!(text.contains("claude-desktop"), "{text}");
+    assert!(!text.contains("\"x\""), "{text}");
+    assert!(
+        kernel.get_audit_log().await.is_empty(),
+        "a refused rename reaches neither the policy nor the skill"
+    );
+
+    let (text, is_error) = call_tool(
+        &server,
+        "verify_plan",
+        serde_json::json!({"plan": ["read_file"], "agent_id": "someone-else"}),
+    )
+    .await;
+    assert!(is_error, "{text}");
+    assert!(text.contains("claude-desktop"), "{text}");
+}
+
+#[tokio::test]
+async fn naming_the_bound_agent_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kernel, server) = server(dir.path()).await;
+    let uuid = mcp_agent_id("claude-desktop").as_uuid().to_string();
+
+    for claimed in ["claude-desktop", uuid.as_str()] {
+        let (text, is_error) = execute_skill(
+            &server,
+            serde_json::json!({"skill_id": "wasm_echo", "input": {}, "agent_id": claimed}),
+        )
+        .await;
+        assert!(!is_error, "{claimed}: {text}");
+    }
+    assert!(kernel
+        .get_audit_log()
+        .await
+        .iter()
+        .all(|e| e.agent_id == mcp_agent_id("claude-desktop")));
+}
+
+#[tokio::test]
+async fn a_rename_cannot_shed_the_agents_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = KernelConfig::default();
+    config.security.max_requests_per_minute = 1;
+    let (_kernel, server) = server_with(dir.path(), config).await;
+
+    let (text, is_error) = execute_skill(
+        &server,
+        serde_json::json!({"skill_id": "wasm_echo", "input": {}}),
+    )
+    .await;
+    assert!(!is_error, "{text}");
+
+    // The budget is spent. Neither the bound name nor a new one gets another call.
+    for arguments in [
+        serde_json::json!({"skill_id": "wasm_echo", "input": {}}),
+        serde_json::json!({"skill_id": "wasm_echo", "input": {}, "agent_id": "fresh-name"}),
+    ] {
+        let (text, is_error) = execute_skill(&server, arguments).await;
+        assert!(is_error, "{text}");
+    }
 }

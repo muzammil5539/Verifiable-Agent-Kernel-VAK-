@@ -91,6 +91,11 @@ enum Command {
         /// Secret key that signs the audit tree heads (from `vak keygen`).
         #[arg(long)]
         key: Option<PathBuf>,
+        /// The agent every call from this client runs as: a UUID, or a name
+        /// mapped to a fixed UUID. Calls can't choose another, so start one
+        /// `vak mcp` per agent.
+        #[arg(long, default_value = "anonymous")]
+        agent: String,
     },
 }
 
@@ -208,7 +213,7 @@ async fn main() -> ExitCode {
             } => receipt_verify(&receipt, &log, &public_key).await,
         },
         #[cfg(feature = "mcp")]
-        Command::Mcp { config, key } => mcp(config.as_deref(), key.as_deref()).await,
+        Command::Mcp { config, key, agent } => mcp(config.as_deref(), key.as_deref(), &agent).await,
     };
     match result {
         Ok(code) => ExitCode::from(code),
@@ -492,9 +497,12 @@ async fn receipt_verify(receipt: &Path, log: &LogArgs, public_key: &str) -> Outc
 // MCP
 
 #[cfg(feature = "mcp")]
-async fn mcp(config: Option<&Path>, key: Option<&Path>) -> Outcome {
+async fn mcp(config: Option<&Path>, key: Option<&Path>, agent: &str) -> Outcome {
+    if agent.trim().is_empty() {
+        return Err(Failure::error("--agent can't be empty"));
+    }
     let kernel = Arc::new(build_kernel(config, key).await?);
-    let server = vak::integrations::mcp::create_vak_mcp_server(kernel).await;
+    let server = vak::integrations::mcp::create_vak_mcp_server_for_agent(kernel, agent).await;
     server
         .serve_stdio()
         .await
