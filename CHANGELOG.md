@@ -12,6 +12,15 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
 `docs/adr/0003-admit-budget-record-outcome-pipeline-stages.md` for the decision records.
 
 ### Added
+- The five WASM skills ship for real.
+  - **`make skills`** builds the crates under `.github/skills/` and packages each one
+    from its `skill.yaml.in` template into `target/skills/<name>/` with
+    `examples/package_skills.rs`, signing it when `SKILL_KEY` is set.
+  - **`vak::sandbox::packaging::package_skill`** does the packaging: it sets
+    `wasm_path`, validates the manifest and signs it per docs/adr/0005.
+  - **`tests/shipped_skills.rs`** runs all five, signed, through `Kernel::execute`,
+    and CI's WASM job runs it. The skills are named `skill_calculator` and so on,
+    so they don't clash with the built-in `calculator`.
 - Configuration keys for the reasoner guards (docs/adr/0021).
   - **`policy.datalog`** adds `DatalogGuard` over the built-in rules, and
     **`policy.prompt_injection`** adds `PromptInjectionGuard` with its thresholds,

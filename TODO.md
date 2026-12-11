@@ -226,14 +226,13 @@ request path. In order of leverage:
       decide what happens when it's not installed (currently: verification is
       silently unavailable).
 
-- [ ] **Ship the WASM skills for real.** No skill manifest (`skill.yaml`) exists
-      anywhere in the repo, and there's no build step compiling the five skill
-      crates under `.github/skills/` to `wasm32-unknown-unknown` and signing
-      them. The registry now points at the right directory (fixed) but has
-      nothing to load. *Narrowed:* real modules now run through `Kernel::execute`
-      in tests (`tests/wasm_skills.rs`, `tests/signed_skills.rs`), and
-      `examples/sign_skill.rs` signs manifests. What remains is a `make skills`
-      step that builds the five crates, writes their manifests, and signs them.
+- [x] **Ship the WASM skills for real.** Each of the five crates under
+      `.github/skills/` has a `skill.yaml.in` template. `make skills` builds them
+      to `wasm32-unknown-unknown`, then `examples/package_skills.rs` (built on
+      `vak::sandbox::packaging::package_skill`) writes `target/skills/<name>/`
+      with the module and its manifest, signed when `SKILL_KEY` is set. Point
+      `security.skills_path` there. `tests/shipped_skills.rs` packages, signs
+      and runs all five through `Kernel::execute`, and CI's WASM job runs it.
 
 - [ ] **Swarm consensus is unreachable from the kernel.** Voting, consensus,
       and sycophancy detection (`src/swarm/`) have no caller outside their own

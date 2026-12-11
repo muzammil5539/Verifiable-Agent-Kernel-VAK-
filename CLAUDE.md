@@ -17,7 +17,7 @@ Full details: [ARCHITECTURE.md](ARCHITECTURE.md) (module reference, data flow, d
 cargo build --release              # release build (default features: core + wasm + memory)
 cargo build --features full        # everything except the Python bindings
 cargo build --no-default-features  # the trusted core alone (no Wasmtime)
-make skills                        # build all WASM skill crates (workspace members)
+make skills                        # build, package (and with SKILL_KEY=file, sign) the WASM skills into target/skills
 
 # Test: modules outside the core are features (docs/adr/0006); use `full`
 # or their tests don't compile in.

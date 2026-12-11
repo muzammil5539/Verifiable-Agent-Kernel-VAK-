@@ -148,6 +148,14 @@ jobs:
       - name: Build regex-matcher skill
         run: cargo build -p regex-matcher --target wasm32-unknown-unknown --release
 
+      # Package, sign and run the five skills through Kernel::execute
+      # (tests/shipped_skills.rs is ignored unless the modules exist).
+      - name: Package the skills
+        run: cargo run --quiet --example package_skills -- target/skills
+
+      - name: Run the shipped skills through the kernel
+        run: cargo test --test shipped_skills -- --include-ignored
+
   # Code coverage with cargo-llvm-cov (docs/adr/0012). Tarpaulin's ptrace
   # engine reports Wasmtime's signal-based traps as a segfault.
   coverage:
