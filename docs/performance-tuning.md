@@ -22,17 +22,37 @@
 
 ## Performance Characteristics
 
-VAK is designed for low-latency policy enforcement and sandboxed execution. Key performance properties:
+What the kernel adds to one tool call. The tool itself does nothing, so these
+times are the kernel's own: the policy decision, the guards, the audit record
+written before the call, the outcome record and the signed receipt.
 
-| Operation | Typical Latency | Throughput |
-|-----------|----------------|------------|
-| Policy evaluation (cached) | < 1 ms | 50,000+ ops/sec |
-| Policy evaluation (uncached) | 1-5 ms | 10,000+ ops/sec |
-| WASM skill execution (simple) | 1-10 ms | 5,000+ ops/sec |
-| Audit log entry | < 1 ms | 20,000+ ops/sec |
-| Memory store/retrieve | < 1 ms | 30,000+ ops/sec |
+| Call | Time per call |
+|------|---------------|
+| Refused call, audit log in memory | 3.7 µs |
+| Allowed call, audit log in memory | 30 µs |
+| Allowed call, JSONL audit log on disk | 0.46 ms |
+| Allowed call, SQLite audit log on disk | 0.60 ms |
+| Allowed Python call through `kernel.guard`, log in memory | 0.12 ms |
 
-These numbers are from the benchmark suite running on a 4-core system. Actual performance depends on hardware, configuration, and workload.
+Measured on 2026-12-11 on a 4-core Intel Xeon at 2.1 GHz (a cloud VM), Rust
+1.97 release build. An agent's model call takes hundreds of milliseconds or
+more, so the kernel's share of a turn is small.
+
+The disk logs are slower because each record is flushed to disk (`sync_data`
+for JSONL, `synchronous = FULL` for SQLite) before the call goes on, and an
+allowed call writes two records. That flush is what makes a crash unable to
+lose a record of a call that ran; how long it takes depends on the disk.
+
+The Python figure includes the trip from Python into the kernel and back to
+run the Python function on a kernel worker thread. A built-in tool called from
+Python takes about 42 µs.
+
+Reproduce them with:
+
+```bash
+cargo bench --bench overhead
+maturin develop --release --features python && python benches/python_overhead.py
+```
 
 ---
 
