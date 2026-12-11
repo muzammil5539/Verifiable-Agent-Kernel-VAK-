@@ -309,8 +309,14 @@ request path. In order of leverage:
 
 - [ ] **Replace `chrono`.** RUSTSEC-2026-0543 marks it unmaintained (no known
       vulnerability). `deny.toml` ignores the advisory for now; 24 modules use
-      it, mostly for timestamps, so `time` or `jiff` would do. Drop the ignore
-      once it's gone.
+      it, mostly for timestamps, so `time` or `jiff` would do. Drop the ignores
+      in `deny.toml` and `.cargo/audit.toml` once it's gone.
+
+- [ ] **Replace `serde_yaml`.** It is deprecated, and its `unsafe-libyaml`
+      is unmaintained (RUSTSEC-2024-0449, no known vulnerability), which
+      `.cargo/audit.toml` ignores for now. Config files, skill manifests and
+      policies are read with it; `serde_norway` or `serde_yml` are drop-in
+      candidates. Drop the ignore once it's gone.
 
 - [ ] **Wire `cargo test` and `cargo clippy --all-targets --all-features` into
       a CI gate that actually blocks merges.** The integration-test build

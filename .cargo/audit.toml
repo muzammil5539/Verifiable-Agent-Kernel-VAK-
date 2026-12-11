@@ -1,0 +1,11 @@
+# cargo audit settings (CI runs `cargo audit --deny warnings`).
+[advisories]
+ignore = [
+    # chrono is unmaintained; no vulnerability is published against it.
+    # Replacing it is tracked in TODO.md (P3). Also ignored in deny.toml.
+    "RUSTSEC-2026-0543",
+    # unsafe-libyaml, via the deprecated serde_yaml, is unmaintained; no
+    # vulnerability is published against it. Replacing serde_yaml is tracked
+    # in TODO.md (P3).
+    "RUSTSEC-2024-0449",
+]
