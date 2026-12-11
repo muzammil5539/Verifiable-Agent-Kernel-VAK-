@@ -53,7 +53,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # in: Cranelift, never Winch, and no component model, GC, threads or stack
 # switching (docs/adr/0010). 49.0.2 is patched against every advisory in
 # finding K11; it needs Rust 1.96.
-wasmtime = { version = "49.0.2", default-features = false, features = [
+wasmtime = { version = "51.0.1", default-features = false, features = [
     "cranelift",
     "runtime",
     "std",
