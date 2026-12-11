@@ -39,7 +39,6 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use ed25519_dalek::{
     Signature, Signer, SigningKey, Verifier, VerifyingKey, PUBLIC_KEY_LENGTH, SECRET_KEY_LENGTH,
 };
-use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -149,7 +148,7 @@ pub struct SigningKeypair {
 impl SigningKeypair {
     /// Generate a new random keypair
     pub fn generate() -> Self {
-        let signing_key = SigningKey::generate(&mut OsRng);
+        let signing_key = crate::audit::generate_signing_key();
         let verifying_key = signing_key.verifying_key();
         Self {
             signing_key,

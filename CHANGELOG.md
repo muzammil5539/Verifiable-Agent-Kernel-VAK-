@@ -201,6 +201,10 @@ See `docs/architecture-v2.md` for the audit and design behind these changes, and
   `CustomHandlerRegistry::{register_arc, register_new}`.
 
 ### Changed
+- ed25519-dalek 3.0 (was 2.1), which brings curve25519-dalek 5.1 for
+  RUSTSEC-2026-0620. New keys come from `vak::audit::generate_signing_key`, since
+  ed25519-dalek 3 takes a different `rand_core` than this crate's `rand` 0.8. Key,
+  signature and manifest formats are unchanged.
 - rusqlite 0.44 (was 0.32), for RUSTSEC-2026-0459 in the bundled SQLite. Its
   `fallible_uint` feature keeps `u64` columns, which now error above `i64::MAX`
   rather than wrapping.

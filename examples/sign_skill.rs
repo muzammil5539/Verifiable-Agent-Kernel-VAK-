@@ -18,7 +18,6 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ed25519_dalek::SigningKey;
-use rand::rngs::OsRng;
 use vak::sandbox::signing::{module_digest, read_module, sign_skill};
 use vak::sandbox::SkillManifest;
 
@@ -47,7 +46,7 @@ fn keygen(key_file: &Path) -> Result<(), String> {
             key_file.display()
         ));
     }
-    let key = SigningKey::generate(&mut OsRng);
+    let key = vak::audit::generate_signing_key();
     write_secret(key_file, &hex::encode(key.to_bytes()))
         .map_err(|e| format!("{}: {e}", key_file.display()))?;
     println!("secret key written to {}", key_file.display());

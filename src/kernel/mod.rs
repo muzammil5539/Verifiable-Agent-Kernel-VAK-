@@ -117,7 +117,6 @@ use std::sync::Arc;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use futures::FutureExt;
-use rand::rngs::OsRng;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::RwLock;
 use tracing::{info, instrument, warn};
@@ -565,7 +564,7 @@ impl KernelBuilder {
             audit,
             audit_key: self
                 .audit_key
-                .unwrap_or_else(|| SigningKey::generate(&mut OsRng)),
+                .unwrap_or_else(crate::audit::generate_signing_key),
             agents,
             budget,
             sessions: Arc::new(RwLock::new(std::collections::HashMap::new())),

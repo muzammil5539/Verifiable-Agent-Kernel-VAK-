@@ -71,6 +71,7 @@ pub use otel::{
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand::rngs::OsRng;
+use rand::RngCore;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -78,6 +79,18 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+/// A fresh Ed25519 key from the operating system's random source.
+///
+/// ed25519-dalek 3 takes a `rand_core` 0.10 RNG while this crate uses
+/// `rand` 0.8, so the key is built from 32 random bytes instead.
+pub fn generate_signing_key() -> SigningKey {
+    let mut seed = [0u8; 32];
+    OsRng.fill_bytes(&mut seed);
+    let key = SigningKey::from_bytes(&seed);
+    seed.fill(0);
+    key
+}
 use std::time::{SystemTime, UNIX_EPOCH};
 
 // Audit Entry Types
@@ -875,7 +888,7 @@ pub struct AuditSigner {
 impl AuditSigner {
     /// Create a new signer with a freshly generated key pair
     pub fn new() -> Self {
-        let signing_key = SigningKey::generate(&mut OsRng);
+        let signing_key = generate_signing_key();
         let public_key = signing_key.verifying_key();
         let public_key_hex = hex::encode(public_key.as_bytes());
 

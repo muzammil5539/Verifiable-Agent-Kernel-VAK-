@@ -37,7 +37,6 @@
 //! - Gap Analysis Section 2.3.1: Merkle-Linked Audit Logs
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -504,7 +503,7 @@ impl ReceiptGenerator {
     /// Create a new receipt generator
     pub fn new(config: ReceiptConfig) -> Self {
         let signing_key = if config.sign_receipts {
-            Some(SigningKey::generate(&mut OsRng))
+            Some(crate::audit::generate_signing_key())
         } else {
             None
         };
