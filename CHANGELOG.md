@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Python: `VakKernel.register_tool(name, func)` registers a Python function as a kernel tool, and `VakKernel.guard(agent_id)` wraps one so every call goes through policy, budget and the audit log. A refused call never runs the function. `guard` keeps the function's name, docstring and signature, so framework tool decorators read the same schema.
 - `benches/overhead.rs` and `benches/python_overhead.py` measure what the kernel adds to one tool call. The measured numbers replace unmeasured estimates in the performance guide; CI's benchmark job runs the Rust one on every push to main.
-- `tests/untrusted_input.rs`: randomized tests for what a verifier receives from whoever runs the kernel. No made-up proof, receipt or audit log file crashes the verifier; a one-bit change to a real inclusion or consistency proof, signed tree head or log file is refused; dropped or reordered log lines are refused.
+- `tests/untrusted_input.rs`: randomized tests for what a verifier receives from whoever runs the kernel. No made-up proof, receipt or audit log file crashes the verifier; a one-bit change to a real inclusion or consistency proof, signed tree head or log file is refused; dropped or reordered log lines are refused. `tests/mcp_untrusted_input.rs` does the same for messages to the MCP server.
 - Examples for LangGraph, the OpenAI Agents SDK and the Claude Agent SDK in `examples/integrations/`, and a docs page, [Agent frameworks](docs/integrations.md). Each runs without an API key.
 
 ### Fixed
