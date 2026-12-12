@@ -1756,11 +1756,16 @@ mod tests {
         assert!(backend.check_consistency().await.unwrap());
 
         // One object, read straight back, holds the entries as written.
+        // Flushes report keys as `region:key`.
+        let key = keys
+            .iter()
+            .find_map(|key| key.strip_prefix("us-east-1:"))
+            .unwrap();
         let target = ObjectTarget {
             endpoint: Some(&endpoint),
             bucket: &primary_bucket,
             region: "us-east-1",
-            key: &keys[0],
+            key,
         };
         let body = sigv4::get_object(&client, &credentials, &target, 1 << 20)
             .await
