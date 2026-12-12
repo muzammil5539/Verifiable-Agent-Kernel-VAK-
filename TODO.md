@@ -294,12 +294,15 @@ request path. In order of leverage:
       the native module, methods that need the kernel raise `VakError` and
       `execute_tool` raises `ToolExecutionError`.
 
-- [ ] **The flagship MVP demo doesn't use VAK.** `examples/code_auditor_python.py`
-      — the Autonomous Code Auditor named in the vision as *the* MVP — uses
-      `hashlib` and `re` directly and imports nothing from `vak`. Either rewrite
-      it against the real Python SDK once P1's reasoner gating exists, or retitle
-      it as a design sketch so it stops standing in as proof the kernel is usable
-      for real work.
+- [x] **The flagship MVP demo doesn't use VAK.** `examples/code_auditor_python.py`
+      — the Autonomous Code Auditor named in the vision as *the* MVP — used
+      `hashlib` and `re` directly and imported nothing from `vak`.
+      *Fixed:* rewritten against the Python SDK. Every file access and finding
+      is a guarded tool that runs through `Kernel::execute`; the policy refuses
+      `read_file` and `write_file`, and the demo prints the chain check, Merkle
+      root and signed tree head. `python/tests/test_examples.py` runs it against
+      the native module. The checks are still regular expressions, standing in
+      for a model.
 
 - [x] **README quick-start does not compile.** The example now uses the current
       API (`Kernel::new`, `get_audit_log()`), and `src/lib.rs` includes the README

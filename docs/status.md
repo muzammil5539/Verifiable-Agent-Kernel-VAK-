@@ -98,8 +98,6 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
 8. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
    `cedar-policy` still depends on it, and VAK's public types use
    `chrono::DateTime`, so the switch is a breaking change for a later release.
-9. **Retitle or rewrite the code auditor demo.** `examples/code_auditor_python.py`
-   doesn't use VAK yet.
 
 ### Further out
 
@@ -155,6 +153,9 @@ This documentation is built from `main`, so pages that use them say so.
 - `kernel.guard()` and `register_tool()` in the Python SDK, which put your own
   Python functions behind the kernel, and examples for LangGraph, the OpenAI
   Agents SDK and the Claude Agent SDK ([Agent frameworks](integrations.md)).
+- The code auditor example now runs through the kernel: its file reads and
+  findings are guarded tools, and the policy refuses its attempts to read
+  `.env` or write files.
 - Measured per-call overhead: about 30 µs for an allowed call with the log in
   memory, about 0.5 ms with the log flushed to disk
   ([details](performance-tuning.md#what-vak-costs-per-call)).
