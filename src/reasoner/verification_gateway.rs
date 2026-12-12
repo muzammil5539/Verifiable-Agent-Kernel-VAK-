@@ -868,7 +868,7 @@ impl VerificationGateway {
             if path.extension().map(|e| e == "yaml").unwrap_or(false)
                 || path.extension().map(|e| e == "yml").unwrap_or(false)
             {
-                serde_yaml::from_str(&content)
+                serde_saphyr::from_str(&content)
                     .map_err(|e| GatewayError::ConstraintLoadError(e.to_string()))?
             } else {
                 serde_json::from_str(&content)

@@ -315,7 +315,7 @@ impl SkillSigner {
 
         // Read existing manifest
         let manifest_content = fs::read_to_string(&manifest_path)?;
-        let mut manifest: SignedSkillManifest = serde_yaml::from_str(&manifest_content)
+        let mut manifest: SignedSkillManifest = serde_saphyr::from_str(&manifest_content)
             .map_err(|e| SigningError::ManifestError(format!("Failed to parse manifest: {}", e)))?;
 
         // Update WASM hash
@@ -351,7 +351,7 @@ impl SkillSigner {
         let signed_manifest = self.sign_skill(&wasm_path, &manifest_path)?;
 
         // Write signed manifest
-        let yaml = serde_yaml::to_string(&signed_manifest).map_err(|e| {
+        let yaml = serde_saphyr::to_string(&signed_manifest).map_err(|e| {
             SigningError::ManifestError(format!("Failed to serialize manifest: {}", e))
         })?;
 
@@ -377,7 +377,7 @@ impl SkillVerifier {
     ) -> Result<VerificationResult, SigningError> {
         // Read manifest
         let manifest_content = fs::read_to_string(&manifest_path)?;
-        let manifest: SignedSkillManifest = serde_yaml::from_str(&manifest_content)
+        let manifest: SignedSkillManifest = serde_saphyr::from_str(&manifest_content)
             .map_err(|e| SigningError::ManifestError(format!("Failed to parse manifest: {}", e)))?;
 
         // Check for signature
@@ -590,7 +590,7 @@ pub fn cmd_info(skill_dir: impl AsRef<Path>) -> Result<(), SigningError> {
 
     // Read manifest
     let manifest_content = fs::read_to_string(&manifest_path)?;
-    let manifest: SignedSkillManifest = serde_yaml::from_str(&manifest_content)
+    let manifest: SignedSkillManifest = serde_saphyr::from_str(&manifest_content)
         .map_err(|e| SigningError::ManifestError(format!("Failed to parse manifest: {}", e)))?;
 
     // Find WASM

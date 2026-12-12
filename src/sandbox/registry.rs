@@ -182,7 +182,7 @@ impl SkillManifest {
         })?;
 
         let mut manifest: SkillManifest =
-            serde_yaml::from_str(&content).map_err(|e| RegistryError::ParseError {
+            serde_saphyr::from_str(&content).map_err(|e| RegistryError::ParseError {
                 path: path.to_path_buf(),
                 message: e.to_string(),
             })?;
@@ -1423,12 +1423,12 @@ wasm_path: "./test.wasm"
         };
 
         // Test serialization to YAML
-        let yaml = serde_yaml::to_string(&manifest).unwrap();
+        let yaml = serde_saphyr::to_string(&manifest).unwrap();
         assert!(yaml.contains("name: test_skill"));
-        assert!(yaml.contains("version: 1.0.0"));
+        assert!(yaml.contains("version: \"1.0.0\""));
 
         // Test deserialization from YAML
-        let deserialized: SkillManifest = serde_yaml::from_str(&yaml).unwrap();
+        let deserialized: SkillManifest = serde_saphyr::from_str(&yaml).unwrap();
         assert_eq!(deserialized.name, manifest.name);
         assert_eq!(deserialized.version, manifest.version);
     }
@@ -1500,7 +1500,7 @@ wasm_path: "./test.wasm"
         let mut manifest = unsigned_manifest(PathBuf::from("test.wasm"));
         super::super::signing::sign_skill(&mut manifest, module, &publisher()).unwrap();
         let path = dir.join("test.yaml");
-        std::fs::write(&path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
+        std::fs::write(&path, serde_saphyr::to_string(&manifest).unwrap()).unwrap();
         path
     }
 

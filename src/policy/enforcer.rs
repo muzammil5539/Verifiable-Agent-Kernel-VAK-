@@ -644,7 +644,7 @@ impl CedarEnforcer {
             EnforcerError::IoError(format!("{}: {}", path.display(), e))
         })?;
 
-        let policy_set: PolicySet = serde_yaml::from_str(&content).map_err(|e| {
+        let policy_set: PolicySet = serde_saphyr::from_str(&content).map_err(|e| {
             error!(path = %path.display(), error = %e, "Invalid policy format");
             EnforcerError::InvalidPolicy(e.to_string())
         })?;
@@ -699,7 +699,7 @@ impl CedarEnforcer {
             EnforcerError::IoError(format!("{}: {}", path.display(), e))
         })?;
 
-        let policy_set: PolicySet = serde_yaml::from_str(&content).map_err(|e| {
+        let policy_set: PolicySet = serde_saphyr::from_str(&content).map_err(|e| {
             error!(
                 path = %path.display(),
                 error = %e,
@@ -724,7 +724,7 @@ impl CedarEnforcer {
 
     /// Load policies from a string
     pub async fn load_policies_from_str(&self, content: &str) -> EnforcerResult<()> {
-        let policy_set: PolicySet = serde_yaml::from_str(content).map_err(|e| {
+        let policy_set: PolicySet = serde_saphyr::from_str(content).map_err(|e| {
             error!(error = %e, "Invalid policy format - using default-deny");
             EnforcerError::InvalidPolicy(e.to_string())
         })?;

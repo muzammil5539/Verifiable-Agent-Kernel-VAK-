@@ -93,8 +93,8 @@ pub fn package_skill(
     };
 
     let text = std::fs::read_to_string(template).map_err(|e| io(template, e))?;
-    let mut fields: serde_yaml::Mapping =
-        serde_yaml::from_str(&text).map_err(|e| bad(e.to_string()))?;
+    let mut fields: serde_json::Map<String, serde_json::Value> =
+        serde_saphyr::from_str(&text).map_err(|e| bad(e.to_string()))?;
     for field in PACKAGING_FIELDS {
         if fields.contains_key(field) {
             return Err(bad(format!("sets `{field}`, which packaging sets")));
@@ -102,7 +102,7 @@ pub fn package_skill(
     }
     let name = fields
         .get("name")
-        .and_then(serde_yaml::Value::as_str)
+        .and_then(serde_json::Value::as_str)
         .unwrap_or_default()
         .to_string();
     if !is_plain_name(&name) {
@@ -111,7 +111,7 @@ pub fn package_skill(
         )));
     }
     fields.insert("wasm_path".into(), module_file(&name).into());
-    let mut manifest: SkillManifest = serde_yaml::from_value(serde_yaml::Value::Mapping(fields))
+    let mut manifest: SkillManifest = serde_json::from_value(serde_json::Value::Object(fields))
         .map_err(|e| bad(e.to_string()))?;
     manifest.validate().map_err(|e| bad(e.to_string()))?;
 
@@ -125,7 +125,7 @@ pub fn package_skill(
     let module_out = dir.join(module_file(&name));
     std::fs::write(&module_out, &bytes).map_err(|e| io(&module_out, e))?;
     let manifest_out = dir.join("skill.yaml");
-    let yaml = serde_yaml::to_string(&manifest).map_err(|e| bad(e.to_string()))?;
+    let yaml = serde_saphyr::to_string(&manifest).map_err(|e| bad(e.to_string()))?;
     std::fs::write(&manifest_out, yaml).map_err(|e| io(&manifest_out, e))?;
 
     Ok(PackagedSkill {

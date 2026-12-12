@@ -32,7 +32,7 @@ serde = { version = "1.0", features = ["derive"] }
 # float_roundtrip: audit hashes cover JSON metadata, so floats must survive
 # a write and a read exactly (docs/adr/0007).
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
-serde_yaml = "0.9"
+serde-saphyr = "3"
 
 # Error handling
 thiserror = "1.0"
@@ -168,7 +168,7 @@ rusqlite.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 config.workspace = true
-serde_yaml.workspace = true
+serde-saphyr.workspace = true
 reqwest.workspace = true
 futures.workspace = true
 glob.workspace = true

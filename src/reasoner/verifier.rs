@@ -637,7 +637,7 @@ impl ConstraintFile {
 
     /// Parse from YAML string
     pub fn from_yaml(content: &str, path: String) -> Result<Self, VerificationError> {
-        serde_yaml::from_str(content).map_err(|e| VerificationError::ParseError {
+        serde_saphyr::from_str(content).map_err(|e| VerificationError::ParseError {
             path,
             message: e.to_string(),
         })

@@ -1294,7 +1294,7 @@ mod tests {
             set.add_rule(rule);
         }
         enforcer
-            .load_policies_from_str(&serde_yaml::to_string(&set).unwrap())
+            .load_policies_from_str(&serde_saphyr::to_string(&set).unwrap())
             .await
             .unwrap();
         Arc::new(enforcer)

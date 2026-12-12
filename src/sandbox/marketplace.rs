@@ -1078,7 +1078,7 @@ impl MarketplaceClient {
             signed_by: None,
             signature: None,
         };
-        let manifest_content = serde_yaml::to_string(&manifest)
+        let manifest_content = serde_saphyr::to_string(&manifest)
             .map_err(|e| MarketplaceError::SerializationError(e.to_string()))?;
         std::fs::write(install_dir.join("manifest.yaml"), manifest_content)
             .map_err(|e| MarketplaceError::IoError(e.to_string()))?;

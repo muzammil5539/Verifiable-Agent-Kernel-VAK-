@@ -515,7 +515,7 @@ impl PolicyEngine {
         let content =
             std::fs::read_to_string(path).map_err(|e| PolicyError::IoError(e.to_string()))?;
         let config: PolicyConfig =
-            serde_yaml::from_str(&content).map_err(|e| PolicyError::ParseError(e.to_string()))?;
+            serde_saphyr::from_str(&content).map_err(|e| PolicyError::ParseError(e.to_string()))?;
         self.rules = config.rules;
         self.rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
         self.cache.invalidate(); // Rules changed, clear cache

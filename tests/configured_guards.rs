@@ -305,7 +305,7 @@ async fn settings_that_check_nothing_or_cant_load_refuse_to_build() {
     );
 
     // Unknown keys are refused, so a typo doesn't turn a setting off.
-    let parsed: Result<PromptInjectionSettings, _> = serde_yaml::from_str("block_treshold: 0.9\n");
+    let parsed: Result<PromptInjectionSettings, _> = serde_saphyr::from_str("block_treshold: 0.9\n");
     assert!(parsed.is_err());
 }
 

@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn test_overlapping_sources_join() {
-        let config: LabelConfig = serde_yaml::from_str(
+        let config: LabelConfig = serde_saphyr::from_str(
             r#"
 enabled: true
 sources:
@@ -725,15 +725,15 @@ external: ["email:*"]
     #[test]
     fn test_config_that_could_never_apply_is_refused() {
         let off_with_sources: LabelConfig =
-            serde_yaml::from_str("sources: { web: { integrity: untrusted } }").unwrap();
+            serde_saphyr::from_str("sources: { web: { integrity: untrusted } }").unwrap();
         assert!(off_with_sources.validate().is_err());
         let off_with_external: LabelConfig =
-            serde_yaml::from_str("external: [\"email:send\"]").unwrap();
+            serde_saphyr::from_str("external: [\"email:send\"]").unwrap();
         assert!(off_with_external.validate().is_err());
         let bad_pattern: LabelConfig =
-            serde_yaml::from_str("enabled: true\nexternal: [\"e*mail\"]").unwrap();
+            serde_saphyr::from_str("enabled: true\nexternal: [\"e*mail\"]").unwrap();
         assert!(bad_pattern.validate().is_err());
-        assert!(serde_yaml::from_str::<LabelConfig>("enabled: true\nsorces: {}").is_err());
+        assert!(serde_saphyr::from_str::<LabelConfig>("enabled: true\nsorces: {}").is_err());
         assert!(LabelConfig::default().validate().is_ok());
         assert!(LabelConfig::default().is_default());
     }

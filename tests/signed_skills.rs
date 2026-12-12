@@ -63,7 +63,7 @@ fn write_skill(dir: &Path, manifest: &SkillManifest) {
     std::fs::write(dir.join("echo.wat"), SKILL_WAT).unwrap();
     std::fs::write(
         dir.join("skill.yaml"),
-        serde_yaml::to_string(manifest).unwrap(),
+        serde_saphyr::to_string(manifest).unwrap(),
     )
     .unwrap();
 }

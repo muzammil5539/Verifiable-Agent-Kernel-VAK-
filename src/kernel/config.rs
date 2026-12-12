@@ -232,7 +232,7 @@ impl KernelConfig {
 
         let config: Self = match extension.to_lowercase().as_str() {
             "yaml" | "yml" => {
-                serde_yaml::from_str(&content).map_err(|e| KernelError::InvalidConfiguration {
+                serde_saphyr::from_str(&content).map_err(|e| KernelError::InvalidConfiguration {
                     message: format!("Failed to parse YAML config: {}", e),
                 })?
             }

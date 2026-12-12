@@ -302,7 +302,7 @@ rules:
 "#;
 
     // Parse the YAML configuration
-    let config: PolicyConfig = serde_yaml::from_str(yaml_config)?;
+    let config: PolicyConfig = serde_saphyr::from_str(yaml_config)?;
 
     println!("✓ Parsed YAML configuration");
     println!("  Rules loaded: {}", config.rules.len());

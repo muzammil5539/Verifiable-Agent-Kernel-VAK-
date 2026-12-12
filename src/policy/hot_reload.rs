@@ -652,7 +652,7 @@ impl HotReloadablePolicyEngine {
         let content = tokio::fs::read_to_string(path).await?;
 
         // Try to parse as a list of policies
-        let policies: Vec<PolicyRule> = serde_yaml::from_str(&content)
+        let policies: Vec<PolicyRule> = serde_saphyr::from_str(&content)
             .map_err(|e| HotReloadError::LoadError(format!("YAML parse error: {}", e)))?;
 
         Ok(policies)
