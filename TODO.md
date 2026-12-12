@@ -300,9 +300,9 @@ request path. In order of leverage:
       under a memory limit; the smallest of every guard's, the policy's and
       the call's holds. `tests/guard_memory_limits.rs`.
 
-- [ ] **Limits from the config allowlist.** `security.allowed_tools` sets no
-      memory limit, so a kernel on the config policy can't cap a skill
-      except with a guard or a per-call limit.
+- [x] **Limits from configuration.** `security.tool_memory_limit_bytes`
+      caps a skill's memory by tool pattern under any policy.
+      `tests/config_memory_limits.rs`.
 
 - [x] **Python SDK silently substitutes a fake kernel.** `VakKernel` falls back
       to `_StubKernel` — a pure-Python in-memory imitation with no policy

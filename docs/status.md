@@ -165,6 +165,9 @@ This documentation is built from `main`, so pages that use them say so.
   smallest limit holds.
 - Memory limits set by guards: a guard can answer `GuardVerdict::limit` to let
   a call through under a memory limit.
+- Memory limits in configuration: `security.tool_memory_limit_bytes` (Python:
+  `SecurityConfig.tool_memory_limits`) caps a skill's memory by tool pattern,
+  under any policy.
 - `serde_yaml` replaced with `serde-saphyr`.
 
 ## Reporting problems
