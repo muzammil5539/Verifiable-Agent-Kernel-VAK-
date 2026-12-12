@@ -70,7 +70,7 @@ limit for agents that legitimately make many calls.
 | Setting | Default | Effect |
 |---|---|---|
 | `max_execution_time` | 30 s | Wall-clock limit for one tool call. |
-| `resources.max_memory_mb` | 256 | Memory limit for one skill call. A skill manifest can ask for less. |
+| `resources.max_memory_mb` | 256 | Memory limit for one skill call. The manifest's `permissions.max_memory_mb` is not applied yet. |
 | `security.max_requests_per_minute` | 60 | Per-agent request rate. |
 | `policy.prompt_injection.max_input_length` | 100000 | Argument bytes the injection guard reads; longer calls are denied. |
 

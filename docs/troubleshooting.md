@@ -1,491 +1,211 @@
-# VAK Troubleshooting Guide
+# Troubleshooting
 
-> **Verifiable Agent Kernel (VAK) v1.0** -- Common Issues and Solutions
+Start with the exit code and the message. The cases below show what the
+`vak` command prints. The same errors reach Rust as `KernelError` and Python
+as exceptions.
 
----
+## Exit codes
 
-## Table of Contents
+| Code | Meaning |
+|---|---|
+| 0 | Allowed and ran, or verified. |
+| 1 | An error: a bad config file, an unknown agent, a rate limit, a bad key. |
+| 3 | Refused by policy. Nothing ran. |
+| 4 | Allowed, but the tool failed. |
+| 5 | Verification failed: the log or receipt doesn't match. |
 
-- [Diagnostic Tools](#diagnostic-tools)
-- [Build Issues](#build-issues)
-- [Runtime Issues](#runtime-issues)
-- [Policy Engine Issues](#policy-engine-issues)
-- [WASM Sandbox Issues](#wasm-sandbox-issues)
-- [Audit Log Issues](#audit-log-issues)
-- [Memory System Issues](#memory-system-issues)
-- [Python SDK Issues](#python-sdk-issues)
-- [Docker Issues](#docker-issues)
-- [Performance Issues](#performance-issues)
-- [Getting Help](#getting-help)
-
----
-
-## Diagnostic Tools
-
-### Enable Debug Logging
+## Seeing what the kernel does
 
 ```bash
-# Full debug output
-RUST_LOG=vak=debug cargo run
-
-# Module-specific debug
-RUST_LOG=vak::policy=debug,vak::audit=trace cargo run
-
-# The vak command logs to stderr when RUST_LOG is set
-RUST_LOG=vak=debug vak check calculator '{}'
-
-# In Docker
-docker run --rm -e RUST_LOG=vak=debug vak check calculator '{}'
+RUST_LOG=vak=debug vak run echo '{"message":"hi"}'
 ```
 
-### Check a Decision Without Running Anything
-
-VAK has no HTTP server, so there is no health endpoint to probe. Ask the kernel directly:
+Logs go to stderr, so stdout keeps carrying JSON and, for `vak mcp`, the
+protocol. To see a decision without running anything:
 
 ```bash
-vak check -c vak.yaml calculator '{"operation":"add","operands":[1,2]}'   # exit 0 allowed, 3 refused
+vak check -c vak.yaml shell '{}'
 ```
 
-### Audit Log Verification
+## A call is refused
+
+The response names what refused it:
+
+```json
+"refused": {
+  "policy_id": "security.allowed_tools",
+  "reason": "Tool 'shell' is not in the allowed tools list"
+}
+```
+
+| `policy_id` | Why | Fix |
+|---|---|---|
+| `security.allowed_tools` | No policy files, and the tool isn't in `security.allowed_tools`. Unknown tools land here too. | Add the tool to the list, or write policy files. |
+| `security.blocked_tools` | The tool is blocked. Nothing overrides this. | Remove it from the list, if that's really meant. |
+| `default` | Policy files are set, and no rule permits the call (`No matching permit rule (default-deny)`). | Add a permit rule. A permit whose condition can't be evaluated grants nothing. |
+| a rule's `id` | That forbid rule matched (`Forbidden by rule: <id>`). | Check the rule and its conditions. |
+
+### Every call is refused
+
+```
+No valid policies loaded - system operating in fail-closed mode.
+```
+
+A file in `policy.policy_paths` is missing or doesn't parse, so the kernel
+refuses everything. `vak check` shows this with exit code 3. Fix the path or
+the file. With `RUST_LOG=vak=debug` the log says which file failed and why.
+
+### A condition never matches
+
+YAML conditions compare `principal.<attr>`, `resource.<attr>` or
+`context.<field>` with a literal, as in `principal.role == "analyst"`.
+Strings need quotes. A bare word, or an attribute the agent doesn't have,
+makes the condition unevaluable: a permit then grants nothing, and a forbid
+denies. YAML rules can't read a call's arguments; Cedar can. See
+[Writing policies](policies.md).
+
+## Errors before a decision
+
+```
+vak: Agent not found: agent-...
+```
+
+`security.require_registered_agents` is on and the agent isn't registered.
+The `vak` command registers no agents, so with this setting it refuses every
+call. Leave it off for the CLI, or register agents through the Rust or Python
+API.
+
+```
+vak: Rate limited: more than 60 requests per minute (retry after 812ms)
+```
+
+The agent used up its token bucket. Wait, or raise
+`security.max_requests_per_minute`.
+
+## Configuration errors
+
+```
+vak: Invalid configuration: TOML configuration is not yet supported. Use YAML or JSON.
+```
+
+Config files must be `.yaml`, `.yml` or `.json`.
+
+```
+vak: Invalid configuration: security.trusted_skill_keys: Invalid signature format: 'zz' is not a hex Ed25519 public key (64 hex characters)
+```
+
+A trusted key is 64 hex characters, as `vak keygen` and `vak pubkey` print.
+
+**A setting has no effect.** Unknown keys are ignored (except under
+`policy.labels`), so check the spelling. Keys are `snake_case`. Environment
+variables apply only when no `-c` file is given. Some settings exist but
+aren't used yet; [Configuration](configuration.md) marks them.
+
+## Tool failures
+
+```json
+"error": "Tool execution failed [calculator]: Missing 'operation' parameter"
+```
+
+The tool ran and failed, so the exit code is 4. The call is still in the log,
+with its receipt. Check the arguments: `calculator` takes
+`{"operation":"add","operands":[1,2]}`.
+
+From Python 0.4.0, `execute_tool` wraps the arguments as
+`{"action": ..., "params": ...}`, so built-in tools that read top-level
+arguments, like `calculator`, fail this way. `echo` works. See
+[Status](status.md#known-limitations).
+
+## Skills
+
+**A skill isn't found.** The kernel loads manifests from
+`security.skills_path`, else `VAK_SKILLS_PATH`, `.github/skills`, then
+`skills`, relative to the working directory. A skill that fails to load is
+skipped with a warning; run with `RUST_LOG=vak=debug` to see why. The skill's
+name must also be allowed, in `security.allowed_tools` or by a permit rule.
+
+**A skill is rejected for its signature.** Every skill must be signed by a
+key in `security.trusted_skill_keys`. The signature covers the module's hash,
+so a rebuilt module must be signed again. `make skills SKILL_KEY=<file>`
+builds and signs the shipped skills and prints the key to trust.
+
+**A skill stops early.**
+
+| Message | Limit | Setting |
+|---|---|---|
+| `Fuel exhausted: CPU limit exceeded` | 10 million fuel units per call | Fixed for now |
+| `Memory limit exceeded` | `resources.max_memory_mb` | Raise the limit, or use less memory |
+| `Execution timeout after ...` | `max_execution_time` | Raise it, or do less per call |
+
+**`Failed to instantiate module`.** Skills may import nothing, because no
+host functions are linked. Build for `wasm32-unknown-unknown` without WASI.
+See [Writing skills](skills.md).
+
+## The audit log
+
+```
+vak: Invalid configuration: audit.log_path: audit log is corrupt at entry 1: entry does not match its hash or its predecessor
+```
+
+The kernel checks an existing log when it opens it, and won't start on one
+that doesn't verify: something changed the file. `vak audit verify --log FILE`
+names the first bad entry. Don't edit the file to repair it. Restore it from a
+backup, or move it aside and start a new log, keeping the old one as
+evidence.
+
+**`vak receipt verify` fails.** Pass the public key of the key that signed
+the receipt. Without `--key`, the kernel makes a new key at every start, so a
+receipt from one run won't verify against another run's key.
+
+**The log grows without limit.** It is append-only by design, since rotating
+it would break its proofs. Every entry is also kept in memory while the
+process runs. Archive old logs and start new ones on a schedule.
+
+## Python
+
+**`execute_tool` raises "Already borrowed".** Two threads called the same
+kernel at once. 0.4.0 doesn't allow this; it is fixed on `main`. Until the
+next release, call the kernel from one thread.
+
+**`AttributeError` on `guard` or `register_tool`.** Both are on `main`, not in
+0.4.0. Build from source to use them, or wait for the next release.
+
+**`ModuleNotFoundError: No module named 'vak'`.** Install the package with
+`pip install verifiable-agent-kernel`. The import name is `vak`.
+
+## Building from source
+
+**The Rust version is too old.** The minimum is 1.97, which Wasmtime 51
+needs. Run `rustup update`.
+
+**The build fills the disk.** A `--features full` debug build with debug info
+is very large. Build without it:
 
 ```bash
-vak audit verify --log audit.jsonl      # exit 0 if every entry verifies, 5 if not
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --features full
 ```
 
----
+**The `wasm32-unknown-unknown` target is missing.** Skills need it:
+`rustup target add wasm32-unknown-unknown`.
 
-## Build Issues
+**The Python extension won't build.** It needs `maturin` and the `python`
+feature: `maturin develop --release --features python`.
 
-### `error[E0463]: can't find crate for wasmtime`
+**`cedar_check` fails.** SymCC proofs need the `cvc5` solver (1.3.1) on your
+`PATH`, and the `cedar-analysis` feature.
 
-**Cause**: The `wasmtime` crate requires a compatible Rust version.
+## Docker
 
-**Solution**:
-```bash
-# Ensure MSRV 1.97+ (Wasmtime 51's minimum)
-rustup update stable
-rustc --version   # Should show 1.97.0 or later
-```
+**The container exits at once.** `vak mcp` reads requests from stdin, so run
+the container with `-i`.
 
-### `error: failed to run custom build command for rusqlite`
+**The audit log is gone after the container stops.** Set `audit.log_path` to
+a path on a mounted volume.
 
-**Cause**: Missing SQLite build dependencies.
+## Getting help
 
-**Solution**:
-```bash
-# Ubuntu/Debian
-sudo apt-get install pkg-config libsqlite3-dev
-
-# macOS
-brew install sqlite3
-
-# Or use bundled SQLite (already configured in Cargo.toml)
-cargo build --release
-```
-
-### WASM target not installed
-
-**Cause**: The `wasm32-unknown-unknown` target is required for building skills.
-
-**Solution**:
-```bash
-rustup target add wasm32-unknown-unknown
-cargo build -p calculator --target wasm32-unknown-unknown --release
-```
-
-### Python SDK build fails with `maturin`
-
-**Cause**: Missing maturin or incompatible Python version.
-
-**Solution**:
-```bash
-pip install maturin>=1.4
-python --version   # Requires 3.9+
-maturin develop
-```
-
----
-
-## Runtime Issues
-
-### `Policy evaluation returned Deny for all requests`
-
-**Cause**: Default-deny policy with no matching allow rules.
-
-**Solution**:
-1. Check that policy files exist in the configured path:
-   ```bash
-   ls $VAK_POLICY_PATH
-   ```
-2. Verify agent attributes match policy conditions:
-   ```yaml
-   # Ensure the agent's role matches
-   conditions:
-     - field: "agent_role"
-       operator: Equals
-       value: "admin"   # Agent must have this role
-   ```
-3. Check policy priorities -- deny rules with higher priority override allow rules
-4. Use debug logging to see policy evaluation:
-   ```bash
-   RUST_LOG=vak::policy=debug cargo run
-   ```
-
-### `Agent not found` error
-
-**Cause**: Attempting to use an agent that hasn't been registered.
-
-**Solution**:
-```python
-# Register the agent before use
-kernel.register_agent(AgentConfig(
-    agent_id="my-agent",
-    name="My Agent",
-    capabilities=["read", "compute"],
-))
-```
-
-### `Rate limit exceeded`
-
-**Cause**: Agent exceeded the configured requests-per-minute limit.
-
-**Solution**:
-- Wait for the rate limit window to reset
-- Increase the rate limit if appropriate:
-  ```yaml
-  vak:
-    security:
-      maxRequestsPerMinute: 120
-  ```
-- Distribute requests across multiple agents if load is legitimate
-
-### Kernel fails to start
-
-**Cause**: Invalid configuration or missing required files.
-
-**Solution**:
-1. Verify environment variables are set:
-   ```bash
-   echo $VAK_POLICY_PATH
-   echo $VAK_AUDIT_PATH
-   echo $VAK_SKILLS_PATH
-   ```
-2. Ensure directories exist and are accessible:
-   ```bash
-   ls -la $VAK_POLICY_PATH
-   ls -la $VAK_AUDIT_PATH
-   ```
-3. Check file permissions (the process needs read access to policies, write access to audit directory)
-
----
-
-## Policy Engine Issues
-
-### Policies not reloading
-
-**Cause**: Hot-reload may not detect changes if the file system doesn't emit events.
-
-**Solution**:
-- Verify the policy file was actually modified (check timestamps)
-- On NFS or CIFS mounts, file system events may not propagate -- restart the kernel
-- Check logs for hot-reload events:
-  ```bash
-  RUST_LOG=vak::policy::hot_reload=debug cargo run
-  ```
-
-### Policy conflicts
-
-**Cause**: Multiple policies matching the same request with different effects.
-
-**Solution**:
-- Use the `PolicyAnalyzer` to detect conflicts:
-  ```rust
-  let analyzer = PolicyAnalyzer::new(&policies);
-  let conflicts = analyzer.detect_conflicts();
-  ```
-- Higher priority values take precedence -- ensure deny rules have higher priority than allow rules for sensitive resources
-- Review policies with debug logging to see evaluation order
-
-### Condition matching failures
-
-**Cause**: Type mismatch between condition value and request context.
-
-**Solution**:
-- Ensure numeric values are numbers, not strings:
-  ```yaml
-  # Correct
-  value: 1000
-
-  # Incorrect (string comparison)
-  value: "1000"
-  ```
-- Check operator compatibility with the field type
-- Available operators: `Equals`, `NotEquals`, `LessThan`, `GreaterThan`, `In`, `Contains`, `StartsWith`, `EndsWith`, `Matches`
-
----
-
-## WASM Sandbox Issues
-
-### `Fuel exhausted` error
-
-**Cause**: The WASM module exceeded its CPU execution quota.
-
-**Solution**:
-- Increase the fuel limit for compute-intensive skills:
-  ```rust
-  let config = SandboxConfig {
-      max_fuel: 10_000_000,  // Increase from default
-      ..Default::default()
-  };
-  ```
-- Optimize the WASM module to use fewer instructions
-- Check for infinite loops or excessive recursion in the skill code
-
-### `Memory limit exceeded` error
-
-**Cause**: The WASM module attempted to allocate more memory than allowed.
-
-**Solution**:
-- Increase memory pages:
-  ```rust
-  let config = SandboxConfig {
-      max_memory_pages: 64,  // 64 pages = 4 MB
-      ..Default::default()
-  };
-  ```
-- Optimize the skill to use less memory (avoid large allocations)
-- Consider splitting complex operations across multiple skill invocations
-
-### `Skill signature verification failed`
-
-**Cause**: The WASM module's Ed25519 signature doesn't match.
-
-**Solution**:
-1. Re-sign the skill with the correct key:
-   ```bash
-   vak-skill-sign sign --key private.key --module my_skill.wasm
-   ```
-2. Ensure the public key matches the one configured in the kernel
-3. Verify the WASM file hasn't been modified after signing:
-   ```bash
-   vak-skill-sign verify --pubkey public.key --module my_skill.wasm
-   ```
-
-### `Epoch deadline exceeded`
-
-**Cause**: The WASM module hit the wall-clock timeout.
-
-**Solution**:
-- Increase the execution time limit:
-  ```yaml
-  vak:
-    maxExecutionTimeSecs: 60
-  ```
-- Optimize the skill for faster execution
-- Consider breaking long operations into smaller steps
-
----
-
-## Audit Log Issues
-
-### `Audit chain integrity check failed`
-
-**Cause**: An audit log entry has been modified or corrupted.
-
-**Solution**:
-1. Identify the corrupted entry:
-   ```python
-   # The verification will indicate where the chain breaks
-   kernel.verify_audit_chain()
-   ```
-2. Restore from backup if available
-3. If running multiple instances, check for concurrent write issues
-4. Ensure the audit storage is not being modified externally
-
-### Audit logs growing too large
-
-**Cause**: High request volume without log rotation configured.
-
-**Solution**:
-- Configure audit log rotation:
-  ```rust
-  let logger = AuditLogger::new(AuditConfig {
-      max_entries: 100_000,  // Rotate after this many entries
-      ..Default::default()
-  });
-  ```
-- Archive old logs to S3 or external storage
-- Set up a scheduled backup job (see [Production Deployment Guide](production-deployment.md))
-
-### `Failed to write audit entry`
-
-**Cause**: Disk full, permission error, or I/O failure.
-
-**Solution**:
-1. Check available disk space:
-   ```bash
-   df -h $VAK_AUDIT_PATH
-   ```
-2. Verify write permissions:
-   ```bash
-   ls -la $VAK_AUDIT_PATH
-   ```
-3. Check for disk I/O errors in system logs
-
----
-
-## Memory System Issues
-
-### Time travel rollback fails
-
-**Cause**: The target hash doesn't exist in the Merkle DAG.
-
-**Solution**:
-- Verify the hash exists:
-  ```rust
-  let exists = merkle_dag.contains(&target_hash);
-  ```
-- Hashes are case-sensitive -- ensure exact match
-- Check if the state was pruned or archived
-
-### Vector store returns no results
-
-**Cause**: No matching embeddings above the similarity threshold.
-
-**Solution**:
-- Lower the similarity threshold
-- Verify data was indexed:
-  ```python
-  results = kernel.search_semantic("test query", top_k=10)
-  print(f"Found {len(results)} results")
-  ```
-- Check that the embedding model is configured and accessible
-
----
-
-## Python SDK Issues
-
-### `ModuleNotFoundError: No module named '_vak_native'`
-
-**Cause**: The native Rust extension wasn't built.
-
-**Solution**:
-```bash
-# Build with maturin
-maturin develop
-
-# Or install from wheel
-maturin build --release
-pip install target/wheels/verifiable_agent_kernel-*.whl
-```
-
-### `ImportError: libvak.so: cannot open shared object file`
-
-**Cause**: The shared library isn't on the library path.
-
-**Solution**:
-```bash
-# Add to library path
-export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
-
-# Or install system-wide
-sudo cp target/release/libvak.so /usr/local/lib/
-sudo ldconfig
-```
-
-### Type checking errors with `mypy`
-
-**Cause**: Missing type stubs.
-
-**Solution**:
-```bash
-# The SDK includes py.typed and .pyi stubs
-# Ensure the package is installed properly
-maturin develop   # run from the repository root
-mypy --strict your_script.py
-```
-
----
-
-## Docker Issues
-
-### The container exits at once
-
-**Cause**: `vak mcp`, the image's default command, reads MCP messages from stdin and exits when stdin closes.
-
-**Solution**: Run it with `-i` (`docker run -i --rm vak`) so stdin stays open, or let your MCP client start it. For a one-off command, pass it after the image name: `docker run --rm vak check calculator '{}'`.
-
-### The audit log is gone after the container stops
-
-**Cause**: The log was in memory, or inside the container's own filesystem.
-
-**Solution**: Mount a directory at `/data` and point the log there: `docker run -i --rm -v "$PWD/vak:/data" -e VAK_AUDIT__LOG_PATH=/data/audit.jsonl vak`. The container runs as the `vak` user, so the mounted directory must be writable by it.
-
----
-
-## Performance Issues
-
-### High latency on policy evaluation
-
-**Cause**: Large number of policies or complex conditions.
-
-**Solution**:
-- Enable policy evaluation caching (built-in LRU cache)
-- Reduce the number of active policies
-- Use more specific patterns to short-circuit evaluation
-- Profile with:
-  ```bash
-  RUST_LOG=vak::policy=trace cargo run
-  ```
-
-### WASM execution slower than expected
-
-**Cause**: Suboptimal WASM compilation or insufficient resources.
-
-**Solution**:
-- Build skills with optimizations:
-  ```bash
-  cargo build -p my_skill --target wasm32-unknown-unknown --profile wasm-release
-  ```
-- Increase resources if running in containers
-- Use the benchmark suite to establish baselines:
-  ```bash
-  cargo bench -- sandbox
-  ```
-
-### Memory usage growing over time
-
-**Cause**: Possible memory leak in long-running sessions.
-
-**Solution**:
-- Unregister agents when no longer needed
-- Prune old audit log entries with rotation
-- Watch the process's memory with your platform's tools (VAK exports no metrics yet)
-- Profile with the provided tooling:
-  ```bash
-  make perf
-  ```
-
-For detailed performance optimization, see the [Performance Tuning Guide](performance-tuning.md).
-
----
-
-## Getting Help
-
-If your issue isn't covered here:
-
-1. **Search existing issues**: [GitHub Issues](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/issues)
-2. **Enable debug logging**: `RUST_LOG=vak=debug` often reveals the root cause
-3. **Check metrics**: The `/metrics` endpoint provides runtime diagnostics
-4. **Open a new issue**: Include debug logs, configuration, and steps to reproduce
-5. **Community discussions**: [GitHub Discussions](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/discussions)
-
----
-
-## Further Reading
-
-- [Production Deployment Guide](production-deployment.md) -- Deployment procedures
-- [Security Hardening Guide](security-hardening.md) -- Security configuration
-- [Performance Tuning Guide](performance-tuning.md) -- Optimization
-- [Migration Guide](migration-guide.md) -- Upgrading between releases
-- [API Reference](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/API.md) -- Complete API reference
+- Search or open an issue on
+  [GitHub](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/issues),
+  with the command, the config and the full message.
+- Report security problems privately, as the
+  [security policy](security-policy.md) says.
