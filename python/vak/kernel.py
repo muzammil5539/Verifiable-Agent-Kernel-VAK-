@@ -91,6 +91,8 @@ def _kernel_settings(config: KernelConfig) -> dict[str, Any]:
         "skill_memory_mb": max(1, security.max_memory_bytes // (1024 * 1024)),
         "max_requests_per_minute": security.rate_limit_per_second * 60,
     }
+    if security.tool_memory_limits:
+        settings["tool_memory_limit_bytes"] = dict(security.tool_memory_limits)
     if config.audit.log_path:
         settings["audit_log_path"] = str(config.audit.log_path)
     labels = policy.labels

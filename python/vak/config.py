@@ -53,6 +53,11 @@ class SecurityConfig:
         blocked_tools: Tool names agents may not call. With policy files, a
             blocked tool reaches the rules as ``resource.restricted``, and is
             blocked only by rules that check it (ADR 0008).
+        tool_memory_limits: Memory limits by tool, in bytes: a tool pattern
+            (``"*"``, ``"prefix*"``, ``"*suffix"`` or an exact name) to the
+            most memory one call may use. The smallest matching limit holds,
+            under any policy. Only WASM skills can hold one, so a call to a
+            built-in tool that a pattern matches is refused.
         max_memory_bytes: Maximum memory per tool execution.
         sandbox_timeout_ms: Default timeout for sandboxed operations.
         rate_limit_per_second: Maximum requests per agent per second.
@@ -62,6 +67,7 @@ class SecurityConfig:
     default_policy_effect: str = "deny"
     allowed_tools: list[str] = field(default_factory=list)
     blocked_tools: list[str] = field(default_factory=list)
+    tool_memory_limits: dict[str, int] = field(default_factory=dict)
     max_memory_bytes: int = 128 * 1024 * 1024  # 128 MB
     sandbox_timeout_ms: int = 5000
     rate_limit_per_second: int = 100

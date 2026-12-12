@@ -590,6 +590,8 @@ impl PyKernel {
     /// - `name`
     /// - `allowed_tools` (a non-empty list replaces the default allowlist of
     ///   built-in tools), `blocked_tools`
+    /// - `tool_memory_limit_bytes`: a dict of tool patterns to memory limits
+    ///   in bytes (`security.tool_memory_limit_bytes`)
     /// - `default_decision` ("allow" or "deny"), `policy_enabled`,
     ///   `policy_paths` (YAML policy files)
     /// - `enable_sandboxing`, `allow_unsigned_skills`
@@ -641,6 +643,12 @@ impl PyKernel {
                     }
                 }
                 "blocked_tools" => config.security.blocked_tools = strings(key, value)?,
+                "tool_memory_limit_bytes" => {
+                    config.security.tool_memory_limit_bytes = serde_json::from_value(value.clone())
+                        .map_err(|_| {
+                            bad(key, "a dict of tool patterns to whole numbers of bytes")
+                        })?;
+                }
                 "default_decision" => {
                     config.policy.default_decision = match value.as_str() {
                         Some("allow") => crate::kernel::DefaultPolicyDecision::Allow,

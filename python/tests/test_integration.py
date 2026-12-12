@@ -109,6 +109,18 @@ class TestSecurityScenarios:
             kernel.execute_tool("agent", "system_info", "info", {})
         assert all(e.details["kind"] == "decision" for e in kernel.get_audit_logs())
 
+    def test_tool_memory_limits_reach_the_kernel(self, native):
+        config = KernelConfig(
+            security=SecurityConfig(tool_memory_limits={"system_info": 1024 * 1024})
+        )
+        kernel = VakKernel(config=config)
+        kernel.initialize()
+        kernel.register_agent(AgentConfig(agent_id="agent", name="agent"))
+        # A built-in can't hold a per-call limit, so the kernel refuses it.
+        with pytest.raises(PolicyViolationError, match="memory limit of 1048576 bytes"):
+            kernel.execute_tool("agent", "system_info", "info", {})
+        assert kernel.execute_tool("agent", "echo", "say", {"x": 1}).success
+
     def test_unknown_tools_are_denied(self, native):
         kernel = VakKernel.default()
         kernel.register_agent(AgentConfig(agent_id="agent", name="agent"))
