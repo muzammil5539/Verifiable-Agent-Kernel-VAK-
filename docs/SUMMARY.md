@@ -7,8 +7,11 @@
 - [Installation](installation.md)
 - [Quick start](quickstart.md)
 
-# Using VAK
+# Guides
 
+- [Writing policies](policies.md)
+- [Writing skills](skills.md)
+- [Configuration](configuration.md)
 - [The vak command](cli.md)
 - [Python SDK](python-sdk.md)
 - [Agent frameworks](integrations.md)

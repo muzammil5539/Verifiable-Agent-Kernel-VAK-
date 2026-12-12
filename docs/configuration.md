@@ -1,0 +1,181 @@
+# Configuration
+
+The kernel is configured with a `KernelConfig`: a YAML or JSON file for the
+`vak` command and `VakKernel.from_config`, or the struct itself in Rust. Every
+field has a default, so an empty file is a valid configuration: deny by
+default, the four built-in tools allowed, the audit log in memory.
+
+Keys are `snake_case`. Unknown keys in `policy.labels` are refused; elsewhere
+they are ignored, so check spelling.
+
+## A complete file
+
+```yaml
+name: vak-kernel
+max_concurrent_agents: 10
+max_execution_time: { secs: 30, nanos: 0 }
+
+security:
+  allowed_tools: [echo, calculator, data_processor, system_info]
+  blocked_tools: []
+  enable_rate_limiting: true
+  max_requests_per_minute: 60
+  require_registered_agents: false
+  skills_path: /opt/vak/skills
+  trusted_skill_keys: []
+  allow_unsigned_skills: false
+
+audit:
+  log_path: /var/lib/vak/audit.jsonl
+  format: jsonl
+
+policy:
+  enabled: true
+  default_decision: deny
+  policy_paths: []
+  format: yaml
+  min_assurance: {}
+  constitution: false
+  datalog: false
+  labels:
+    enabled: false
+
+resources:
+  max_memory_mb: 256
+```
+
+## Top level
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | `vak-kernel` | A name for this kernel, used in logs. |
+| `max_concurrent_agents` | `10` | Reported by `system_info`. Not enforced yet. |
+| `max_execution_time` | `{secs: 30}` | Wall-clock limit for one tool call, skills and host handlers alike. |
+
+## `security`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `allowed_tools` | the four built-ins | Without policy files, only these tools may be allowed. An empty list doesn't mean "all tools": it leaves every decision to `policy.default_decision`. Ignored when `policy.policy_paths` is set. |
+| `blocked_tools` | `[]` | Always denied, whatever any policy says. |
+| `enable_rate_limiting` | `true` | Per-agent token bucket. |
+| `max_requests_per_minute` | `60` | The bucket's size and refill rate. |
+| `require_registered_agents` | `false` | Refuse calls from agents the registry doesn't know. Turn this on in production. |
+| `skills_path` | unset | Directory of skill manifests. Unset: `VAK_SKILLS_PATH`, then `.github/skills`, then `skills`. |
+| `trusted_skill_keys` | `[]` | Ed25519 public keys (hex) whose signatures the kernel accepts on skills. |
+| `allow_unsigned_skills` | `false` | Load unsigned skills. For development only. |
+| `enable_sandboxing` | `true` | Recorded as a constraint on allowed decisions. Skills always run in the sandbox; this doesn't turn it off. |
+| `require_signed_requests` | `false` | Not used yet. |
+
+## `audit`
+
+The kernel records every decision before a tool runs and every outcome after,
+whatever these settings say.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `log_path` | unset | Where to keep the log. Unset: in memory only, lost on exit. |
+| `format` | `jsonl` | `jsonl` (one entry per line, flushed on every record) or `sqlite`. |
+| `enabled` | `true` | Reported in status. The kernel records either way. |
+| `log_level`, `include_bodies` | | Not used yet. |
+| `max_log_size_bytes`, `retention_count` | | Not applied. The log is append-only and never rotated, because rotating would break its proofs. |
+
+The signing key for tree heads is passed separately: `vak run --key FILE` and
+`vak mcp --key FILE`, or `KernelBuilder` in Rust. Without one, a new key is
+made at every start.
+
+## `policy`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | With `false`, policy files are not read and, without them, any tool that passes the allowlist and blocklist is allowed. |
+| `default_decision` | `deny` | The decision when nothing else decides. Used only without policy files. |
+| `policy_paths` | `[]` | Policy files. YAML rules files, or Cedar files with `format: cedar`. A file that fails to load makes the kernel deny everything. |
+| `format` | `yaml` | `yaml` or `cedar` (needs the `cedar` feature). |
+| `cedar_schema` | unset | A Cedar schema. Unset: the built-in one, the same as `policies/cedar/vak.cedarschema`. |
+| `min_assurance` | `{}` | Tool pattern to the guard strength (`experimental`, `heuristic`, `checked`, `enforced`) its calls must pass. |
+| `constitution` | `false` | Turn on the constitution guard. |
+| `datalog` | `false` | Turn on the Datalog safety guard. Needs the `reasoner` feature. |
+| `prompt_injection` | unset | Turn on the prompt-injection guard, with these settings. Needs `reasoner`. |
+| `labels` | off | Information-flow labels: `enabled`, `sources`, `external`. |
+| `enable_caching`, `cache_ttl_seconds` | | Not used by the kernel. |
+
+See [Writing policies](policies.md) for what each mode decides and how.
+
+### `policy.prompt_injection`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `risk_threshold` | `0.5` | Score at or above which a call is escalated, which the kernel refuses. |
+| `block_threshold` | `0.8` | Score at or above which a call is denied. |
+| `allowlist_patterns` | `[]` | Regular expressions for text that is never flagged. |
+| `custom_patterns` | `[]` | Extra regular expressions to flag. |
+| `max_input_length` | `100000` | The most argument text, in bytes, the detector reads. Calls with more are denied, since the rest would go unchecked. |
+
+## `resources`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_memory_mb` | `256` | Memory limit for each skill call. |
+| `max_cpu_time_ms`, `max_connections`, `max_request_size_bytes`, `max_response_size_bytes` | | Not used yet. |
+
+## Environment variables
+
+`KernelConfig::from_env()`, and the `vak` command when it is given no `-c`
+file, start from the defaults and apply these. With a file, they are ignored:
+put the setting in the file.
+
+| Variable | Setting |
+|---|---|
+| `VAK_NAME` | `name` |
+| `VAK_MAX_CONCURRENT_AGENTS` | `max_concurrent_agents` |
+| `VAK_MAX_EXECUTION_TIME_SECS` | `max_execution_time`, in seconds |
+| `VAK_SECURITY__ENABLE_SANDBOXING` | `security.enable_sandboxing` |
+| `VAK_SECURITY__REQUIRE_SIGNED_REQUESTS` | `security.require_signed_requests` |
+| `VAK_SECURITY__ENABLE_RATE_LIMITING` | `security.enable_rate_limiting` |
+| `VAK_SECURITY__MAX_REQUESTS_PER_MINUTE` | `security.max_requests_per_minute` |
+| `VAK_AUDIT__ENABLED` | `audit.enabled` |
+| `VAK_AUDIT__FORMAT` | `audit.format` |
+| `VAK_AUDIT__INCLUDE_BODIES` | `audit.include_bodies` |
+| `VAK_AUDIT__LOG_PATH` | `audit.log_path` |
+| `VAK_POLICY__ENABLED` | `policy.enabled` |
+| `VAK_POLICY__DEFAULT_DECISION` | `policy.default_decision` |
+| `VAK_POLICY__ENABLE_CACHING` | `policy.enable_caching` |
+| `VAK_POLICY__FORMAT` | `policy.format` |
+| `VAK_POLICY__CEDAR_SCHEMA` | `policy.cedar_schema` |
+| `VAK_RESOURCES__MAX_MEMORY_MB` | `resources.max_memory_mb` |
+| `VAK_RESOURCES__MAX_CPU_TIME_MS` | `resources.max_cpu_time_ms` |
+| `VAK_RESOURCES__MAX_CONNECTIONS` | `resources.max_connections` |
+
+Lists and maps, such as `allowed_tools` and `policy_paths`, can only be set in
+a file.
+
+`VAK_SKILLS_PATH` is different: it is read whenever `security.skills_path`
+is unset, with or without a file.
+
+## In Rust
+
+```rust
+use std::time::Duration;
+use vak::kernel::config::KernelConfig;
+
+let config = KernelConfig::builder()
+    .name("my-kernel")
+    .max_execution_time(Duration::from_secs(10))
+    .build();
+```
+
+`KernelConfig::from_file(path)` reads a `.yaml`, `.yml` or `.json` file and
+checks it, and
+`KernelConfig::default()` gives the defaults.
+
+## Checking a configuration
+
+```bash
+vak check -c vak.yaml echo '{}'
+```
+
+loads the file the way the kernel does. A file that doesn't parse, or a
+bad `trusted_skill_keys` entry, is an error (exit code 1). A policy file that
+doesn't load is not an error: the kernel starts and refuses every call, so
+`check` exits 3 with the reason.
