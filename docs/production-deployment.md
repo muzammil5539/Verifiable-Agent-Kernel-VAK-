@@ -16,7 +16,7 @@ Whichever you pick, the same `KernelConfig` decides what is allowed and where th
 - **A durable audit log.** Set `audit.log_path`. Without it the log is in memory and lost on exit. `audit.format` is `jsonl` (default) or `sqlite`. The kernel verifies an existing log when it opens it and refuses to start on one that doesn't verify.
 - **A stable audit key.** Without one, the key that signs tree heads is new on every start, so nobody can check receipts against a key they already trust. Make one with `vak keygen audit.key`, keep the secret file private, and publish the public key it prints. Pass it with `--key` (CLI) or `KernelBuilder::with_audit_signing_key` (Rust).
 - **Signed skills.** The kernel loads only WASM skills signed by a key in `security.trusted_skill_keys`.
-- **Registered agents**, if anonymous agents shouldn't act: `security.require_registered_agents: true`.
+- **Registered agents**, if anonymous agents shouldn't act: register them and set `security.require_registered_agents: true`. This is for the Rust and Python APIs; the `vak` command registers no agents, so it would refuse every call.
 
 A minimal config, `vak.yaml`:
 

@@ -8,7 +8,8 @@ does not protect against.
 
 - Policy files are set, and every file loads (`vak check` exits 0 or 3 for the
   reason you expect, never because a file failed to load).
-- `security.require_registered_agents: true`.
+- `security.require_registered_agents: true`, when you embed the kernel in
+  Rust or Python and register your agents.
 - `security.blocked_tools` lists every tool that must never run.
 - `audit.log_path` is set, on storage the agent can't write to.
 - The audit key comes from `vak keygen`, is passed with `--key`, and its
@@ -58,9 +59,12 @@ which sees them as `context.arguments`, or a guard.
 
 ## Agents
 
-Turn on `security.require_registered_agents`. Otherwise an agent the
-registry doesn't know is admitted with an anonymous record and policy
-decides, which is easy to get wrong.
+When you embed the kernel in Rust or Python, register each agent
+(`register_agent`) and turn on `security.require_registered_agents`.
+Otherwise an agent the registry doesn't know is admitted with an anonymous
+record and policy decides, which is easy to get wrong. The `vak` command
+registers no agents, so with this setting `vak run` and `vak mcp` refuse
+every call; leave it off there and grant by tool.
 
 Give each agent its own identity, and grant by attributes such as role
 rather than by agent id, so that a new agent starts with nothing.

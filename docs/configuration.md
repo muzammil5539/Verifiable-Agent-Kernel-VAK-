@@ -60,7 +60,7 @@ resources:
 | `blocked_tools` | `[]` | Always denied, whatever any policy says. |
 | `enable_rate_limiting` | `true` | Per-agent token bucket. |
 | `max_requests_per_minute` | `60` | The bucket's size and refill rate. |
-| `require_registered_agents` | `false` | Refuse calls from agents the registry doesn't know. Turn this on in production. |
+| `require_registered_agents` | `false` | Refuse calls from agents the registry doesn't know. Turn it on when you embed the kernel and register your agents. The `vak` command registers none, so it would refuse every call. |
 | `skills_path` | unset | Directory of skill manifests. Unset: `VAK_SKILLS_PATH`, then `.github/skills`, then `skills`. |
 | `trusted_skill_keys` | `[]` | Ed25519 public keys (hex) whose signatures the kernel accepts on skills. |
 | `allow_unsigned_skills` | `false` | Load unsigned skills. For development only. |
