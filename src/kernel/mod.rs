@@ -397,20 +397,31 @@ impl KernelBuilder {
         self
     }
 
-    /// The guards `policy.datalog` and `policy.prompt_injection` turn on,
-    /// in that order.
+    /// The guards `policy.datalog`, `policy.argument_limits` and
+    /// `policy.prompt_injection` turn on, in that order.
     ///
     /// # Errors
     ///
-    /// `InvalidConfiguration` if the prompt-injection detector refuses its
-    /// settings (an invalid regex, say). A guard asked for is never dropped.
+    /// `InvalidConfiguration` if the argument-limits file can't be read or
+    /// checked, or the prompt-injection detector refuses its settings (an
+    /// invalid regex, say). A guard asked for is never dropped.
     #[cfg(feature = "reasoner")]
     fn reasoner_guards(config: &KernelConfig) -> Result<Vec<Arc<dyn Guard>>, KernelError> {
-        use crate::reasoner::{DatalogGuard, DetectorConfig, PromptInjectionGuard};
+        use crate::reasoner::{
+            ArgumentLimitGuard, DatalogGuard, DetectorConfig, PromptInjectionGuard,
+        };
 
         let mut guards: Vec<Arc<dyn Guard>> = Vec::new();
         if config.policy.datalog {
             guards.push(Arc::new(DatalogGuard::default_rules()));
+        }
+        if let Some(path) = &config.policy.argument_limits {
+            let guard = ArgumentLimitGuard::from_file(path).map_err(|message| {
+                KernelError::InvalidConfiguration {
+                    message: format!("policy.argument_limits: {message}"),
+                }
+            })?;
+            guards.push(Arc::new(guard));
         }
         if let Some(settings) = &config.policy.prompt_injection {
             let detector = DetectorConfig {
@@ -436,9 +447,12 @@ impl KernelBuilder {
     /// asks for one, so this refuses it again only as a backstop.
     #[cfg(not(feature = "reasoner"))]
     fn reasoner_guards(config: &KernelConfig) -> Result<Vec<Arc<dyn Guard>>, KernelError> {
-        if config.policy.datalog || config.policy.prompt_injection.is_some() {
+        if config.policy.datalog
+            || config.policy.argument_limits.is_some()
+            || config.policy.prompt_injection.is_some()
+        {
             return Err(KernelError::InvalidConfiguration {
-                message: "policy.datalog and policy.prompt_injection need the `reasoner` feature"
+                message: "policy.datalog, policy.argument_limits and policy.prompt_injection need the `reasoner` feature"
                     .to_string(),
             });
         }

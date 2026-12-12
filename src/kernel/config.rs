@@ -127,8 +127,9 @@ impl KernelConfig {
     /// - `max_concurrent_agents` is 0
     /// - `max_execution_time` is 0
     /// - `policy.format` is `cedar` in a build without the `cedar` feature
-    /// - `policy.datalog` or `policy.prompt_injection` is set in a build
-    ///   without the `reasoner` feature, or `policy.prompt_injection` has a
+    /// - `policy.datalog`, `policy.argument_limits` or
+    ///   `policy.prompt_injection` is set in a build without the `reasoner`
+    ///   feature, or `policy.prompt_injection` has a
     ///   threshold outside `0.0..=1.0` or a `max_input_length` of 0
     /// - a `policy.min_assurance` tool pattern is malformed, or requires
     ///   `experimental`
@@ -158,6 +159,10 @@ impl KernelConfig {
 
         for (key, on) in [
             ("policy.datalog", self.policy.datalog),
+            (
+                "policy.argument_limits",
+                self.policy.argument_limits.is_some(),
+            ),
             (
                 "policy.prompt_injection",
                 self.policy.prompt_injection.is_some(),
@@ -708,6 +713,18 @@ pub struct PolicyConfig {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub datalog: bool,
 
+    /// A YAML or JSON file of per-tool argument limits, checked in Rust by
+    /// `reasoner::ArgumentLimitGuard` (assurance `checked`) after the
+    /// Datalog rules. A call to a listed tool passes only if its arguments
+    /// meet every limit, which satisfies a `checked` floor in
+    /// `min_assurance`; one that breaks a limit is denied; other tools are
+    /// left to the other guards. A file that can't be read or checks nothing
+    /// stops the kernel from building. Needs the `reasoner` feature. Unset
+    /// (off) by default. This holds whatever `enabled` says. See
+    /// `docs/adr/0025`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argument_limits: Option<PathBuf>,
+
     /// Run the prompt-injection detector as a guard
     /// (`reasoner::PromptInjectionGuard`, assurance `heuristic`), after the
     /// enforced guards. It denies at block level, escalates at review level
@@ -817,6 +834,7 @@ impl Default for PolicyConfig {
             labels: LabelConfig::default(),
             constitution: false,
             datalog: false,
+            argument_limits: None,
             prompt_injection: None,
         }
     }
@@ -932,6 +950,11 @@ mod tests {
         config.policy.prompt_injection = Some(PromptInjectionSettings::default());
         let err = config.validate().unwrap_err().to_string();
         assert!(err.contains("reasoner"), "{err}");
+
+        let mut config = KernelConfig::default();
+        config.policy.argument_limits = Some(PathBuf::from("limits.yaml"));
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("policy.argument_limits"), "{err}");
     }
     use super::*;
 

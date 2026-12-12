@@ -65,6 +65,7 @@
 //! assert!(result.is_satisfied());
 //! ```
 
+pub mod argument_limits;
 pub mod constrained_decoding;
 pub mod datalog;
 pub mod hybrid_loop;
@@ -109,6 +110,9 @@ pub use tree_search::{
     ThoughtGenerator, TreeOfThoughts, TreeOfThoughtsBuilder, TreeSearchConfig, TreeSearchError,
     TreeSearchResult,
 };
+
+// Per-tool argument limits checked on the call path (docs/adr/0025)
+pub use argument_limits::{ArgumentLimitGuard, ArgumentLimits, ToolLimits, MAX_LIMITS_FILE_BYTES};
 
 // Re-export all public types from verifier
 pub use verifier::{
