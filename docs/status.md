@@ -69,7 +69,7 @@ each problem with file and line evidence.
 | Swarm voting and consensus | Standalone | Unsigned single-round tally; not Byzantine fault tolerant (finding S1). Sycophancy detection measures vote entropy only (S2). |
 | A2A messaging | Standalone | An in-process message bus, not the A2A HTTP protocol; signatures are not set or checked (finding I2). |
 | `SecretScrubber` | Standalone | Feature `secret-scrubbing`, off by default. Redacts correctly, but nothing in the kernel calls it: tool calls and the audit log aren't scrubbed. |
-| S3 and multi-region audit archives | Uploads only | Each flush stores one gzipped JSONL object, signed with AWS Signature V4, and keeps its buffer until every required region has it. Tested against AWS's signing examples and a local stand-in, not yet against S3 or MinIO. `check_consistency` fails: regions aren't read back (finding K12). |
+| S3 and multi-region audit archives | Works, tested against RustFS | Each flush stores one gzipped JSONL object, signed with AWS Signature V4, and keeps its buffer until every required region has it. `check_consistency` lists and reads every region back and compares entries by id and hash; it reads the whole archive, so it costs more as the archive grows. In active-passive and primary-only modes VAK writes only the primary, so the replicas show entries missing unless S3 replication copies them. Tested against AWS's signing examples, a local stand-in and RustFS in CI, not against AWS S3 itself (finding K12). |
 | Skill marketplace installs | Verified | With signature checks on (the default), `install` writes only a manifest signed by a key in `trusted_keys` over the binary it downloaded, and the kernel checks it again at load ([ADR 0024](adr/0024-marketplace-installs-verify-the-publishers-signed-manifest.md)). Dependency ranges resolve to the highest version that isn't yanked. |
 
 ## In development
@@ -82,9 +82,7 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
    reads labels.
 2. **Limits set by guards or policy.** A guard can refuse a call but can't
    tighten its limits yet.
-3. **S3 archives, the rest.** Uploads are signed; next, cross-region
-   consistency checks and a CI run against MinIO.
-4. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
+3. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
    `cedar-policy` still depends on it, and VAK's public types use
    `chrono::DateTime`, so the switch is a breaking change for a later release.
 

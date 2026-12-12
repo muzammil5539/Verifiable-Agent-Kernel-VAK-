@@ -208,14 +208,14 @@ request path. In order of leverage:
          that names another agent is refused.
       5. **Labels are never forgotten.** Each agent's label lives as long as the
          kernel; an embedder that mints an agent per task keeps one per task.
-- [ ] **S3 archives, the rest (finding K12).** ~~Signed uploads~~ done:
-      `S3AuditBackend` and `MultiRegionS3Backend` sign each PutObject with AWS
-      Signature V4 (`src/audit/sigv4.rs`), keep entries buffered until a
-      region stores them, and the synchronous `flush()` uploads. Still open:
-      1. **Cross-region `check_consistency`.** It fails, since nothing lists or
-         reads the stored objects back.
-      2. **Run the backend against MinIO in CI.** The signer is checked against
-         AWS's published examples and a local stand-in, never a real store.
+- [x] **S3 archives (finding K12).** Done: `S3AuditBackend` and
+      `MultiRegionS3Backend` sign each PutObject with AWS Signature V4
+      (`src/audit/sigv4.rs`), keep entries buffered until a region stores
+      them, and the synchronous `flush()` uploads. `check_consistency` lists
+      and reads every region back and compares entries by id and hash
+      (`consistency_report` says what is missing or conflicting). CI's
+      `s3-compat` job runs the backend against RustFS, since MinIO no longer
+      publishes images.
 - [x] **Verified marketplace installs (finding K14).** Done
       (docs/adr/0024): with `verify_signatures`, `install` checks the
       publisher's signed manifest against `trusted_keys` and writes it as
