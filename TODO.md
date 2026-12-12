@@ -376,11 +376,11 @@ request path. In order of leverage:
       README, or CHANGELOG until every P0/P1 item above is closed and verified
       by a test that exercises `Kernel::execute`. Track items as done/open;
       let the reader compute the percentage if they want one.
-- [ ] Reconcile `docs/gap-analysis-roadmap.md` and `docs/blue-ocean-opportunity.md`
-      against this file — they currently describe both a "~75% complete Beta"
-      and a "100% complete v1.0" for the same codebase. Pick one document as
-      the live status source (recommend: this file) and mark the others
-      historical/point-in-time.
+- [x] Reconcile `docs/gap-analysis-roadmap.md` and `docs/blue-ocean-opportunity.md`
+      against this file. Both, with `project-feasibility.md` and
+      `todo-bindings.md`, moved to `docs/archive/` with a note that they are
+      historical. `docs/status.md` is the live status page for users, and
+      this file stays the work list.
 
 ---
 
