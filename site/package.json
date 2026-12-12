@@ -1,0 +1,20 @@
+{
+  "name": "vak-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/sync-docs.mjs",
+    "dev": "npm run sync && astro dev",
+    "build": "npm run sync && astro build && node scripts/check-links.mjs",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.3",
+    "astro": "7.5.1",
+    "astro-mermaid": "2.2.2",
+    "mermaid": "12.4.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

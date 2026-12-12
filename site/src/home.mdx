@@ -1,0 +1,162 @@
+---
+title: Verifiable Agent Kernel
+description: Check every AI agent tool call against policy, record it in a tamper-evident log, and hand back a receipt anyone can verify.
+template: splash
+hero:
+  title: Verifiable Agent Kernel
+  tagline: Every tool call your AI agent makes is checked against policy, written to a tamper-evident log before it runs, and answered with a receipt anyone can verify.
+  image:
+    file: ../../assets/logo.svg
+  actions:
+    - text: Get started
+      link: /quickstart/
+      icon: right-arrow
+    - text: How it works
+      link: /concepts/
+      variant: secondary
+    - text: GitHub
+      link: https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-
+      icon: external
+      variant: minimal
+---
+
+import { Aside, Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components';
+
+<Aside type="note" title="0.4.0 is out">
+  The Rust crate, the `vak` command and the Python package are on crates.io,
+  GitHub and PyPI. VAK is alpha software: the [status page](/status/) says
+  what is stable and what is still in development.
+</Aside>
+
+## One checkpoint for every action
+
+The agent never calls a tool directly. It asks the kernel, and the kernel
+decides, records and only then runs.
+
+```mermaid
+flowchart LR
+    A([AI agent]) -->|tool call| K
+    subgraph K[VAK kernel]
+        direction TB
+        P[Policy<br/>default deny] --> G[Guards<br/>can only narrow]
+        G --> R[(Audit log<br/>RFC 9162 Merkle tree)]
+    end
+    K -->|allowed| T[Tool or<br/>WASM skill]
+    T -->|result| K
+    K -->|result + signed receipt| A
+    R -. public key .-> V([Anyone can verify])
+```
+
+## What you get
+
+<CardGrid>
+  <Card title="Deny by default" icon="approve-check">
+    YAML rules or Cedar policies decide each call. Anything they don't permit
+    is refused, and a policy file that fails to load refuses everything.
+  </Card>
+  <Card title="A log that proves itself" icon="seti:lock">
+    An RFC 9162 Merkle tree with Ed25519-signed tree heads. Inclusion and
+    consistency proofs show nothing was removed or rewritten.
+  </Card>
+  <Card title="Receipts for every call" icon="document">
+    Each response names its two log entries and a signed head. Anyone with
+    the public key can check it, without trusting whoever runs the kernel.
+  </Card>
+  <Card title="A sandbox for code you don't trust" icon="puzzle">
+    Skills are signed WebAssembly modules with memory, fuel and time limits,
+    and no access to files, the network or the environment.
+  </Card>
+</CardGrid>
+
+## Install
+
+<Tabs syncKey="interface">
+  <TabItem label="Command line" icon="seti:shell">
+    ```bash
+    cargo install vak-cli
+    vak --version
+    ```
+    Prebuilt binaries for Linux, macOS and Windows are on the
+    [GitHub release](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases).
+  </TabItem>
+  <TabItem label="Rust" icon="seti:rust">
+    ```bash
+    cargo add vak
+    ```
+    Requires Rust 1.97 or later. See the [Cargo features](/installation/#cargo-features).
+  </TabItem>
+  <TabItem label="Python" icon="seti:python">
+    ```bash
+    pip install verifiable-agent-kernel
+    ```
+    Wheels for Python 3.9 and later. The import name is `vak`.
+  </TabItem>
+</Tabs>
+
+## Try it
+
+<Tabs syncKey="interface">
+  <TabItem label="Command line" icon="seti:shell">
+    ```bash
+    vak keygen audit.key > audit.pub
+    printf 'audit:\n  log_path: audit.jsonl\n' > vak.yaml
+
+    # Allowed: calculator is a built-in tool.
+    vak run -c vak.yaml --key audit.key calculator '{"operation":"add","operands":[2,3]}' > receipt.json
+
+    # Refused: no rule allows `shell`. Exit code 3.
+    vak run -c vak.yaml --key audit.key shell '{"cmd":"rm -rf /"}'
+
+    # Check the log and the receipt the way an outside auditor would.
+    vak audit verify --log audit.jsonl
+    vak receipt verify receipt.json --log audit.jsonl --public-key "$(cat audit.pub)"
+    ```
+  </TabItem>
+  <TabItem label="Rust" icon="seti:rust">
+    ```rust
+    use vak::kernel::config::KernelConfig;
+    use vak::prelude::*;
+
+    #[tokio::main]
+    async fn main() -> Result<(), Box<dyn std::error::Error>> {
+        let kernel = Kernel::new(KernelConfig::default()).await?;
+        let request = ToolRequest::new(
+            "calculator",
+            serde_json::json!({ "operation": "add", "operands": [42, 58] }),
+        );
+        let response = kernel.execute(&AgentId::new(), &SessionId::new(), request).await?;
+        println!("success: {}, result: {:?}", response.success, response.result);
+        Ok(())
+    }
+    ```
+  </TabItem>
+  <TabItem label="Python" icon="seti:python">
+    ```python
+    from vak import AgentConfig, VakKernel
+    from vak.exceptions import PolicyViolationError
+
+    kernel = VakKernel()
+    kernel.initialize()
+    kernel.register_agent(AgentConfig(agent_id="analyst", name="Analyst"))
+
+    response = kernel.execute_tool(
+        agent_id="analyst", tool_id="echo", action="say", parameters={"text": "hello"}
+    )
+    print(response.receipt)  # decision_leaf, outcome_leaf and a signed tree_head
+
+    try:
+        kernel.execute_tool(agent_id="analyst", tool_id="shell", action="run", parameters={})
+    except PolicyViolationError as err:
+        print("refused:", err)
+    ```
+  </TabItem>
+</Tabs>
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard title="Quick start" description="An allowed call, a refused one and a log check, in a few minutes." href="/quickstart/" />
+  <LinkCard title="How VAK works" description="The request path, the audit log and what each part guarantees." href="/concepts/" />
+  <LinkCard title="Writing policies" description="Allowlists, YAML rules, Cedar and information-flow labels." href="/policies/" />
+  <LinkCard title="Status and roadmap" description="What ships in 0.4.0, what's on main, and what's next." href="/status/" />
+</CardGrid>

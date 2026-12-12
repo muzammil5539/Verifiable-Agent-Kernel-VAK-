@@ -1,0 +1,68 @@
+/* VAK brand: violet to cyan, on Starlight's defaults. */
+:root {
+  --sl-color-accent-low: #1f1747;
+  --sl-color-accent: #7c5cff;
+  --sl-color-accent-high: #d4cbff;
+  --vak-gradient: linear-gradient(120deg, #7c5cff 0%, #4f8cff 50%, #22c3e6 100%);
+  --sl-content-width: 48rem;
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: #e6e0ff;
+  --sl-color-accent: #5b3df5;
+  --sl-color-accent-high: #2a1a8a;
+}
+
+/* Home page hero. */
+.hero h1 {
+  background: var(--vak-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  letter-spacing: -0.02em;
+}
+.hero .tagline {
+  max-width: 38rem;
+}
+
+/* Cards: a thin gradient edge on hover. */
+.card {
+  border-radius: 0.8rem;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+.card:hover {
+  transform: translateY(-2px);
+  border-color: var(--sl-color-accent);
+}
+
+/* Tables read better with a little air and a header tint. */
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+.sl-markdown-content th {
+  background: var(--sl-color-gray-6);
+}
+
+/* Diagrams sit in a panel like code blocks do. */
+.sl-markdown-content pre.mermaid,
+.sl-markdown-content .mermaid {
+  display: flex;
+  justify-content: center;
+  padding: 1rem;
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.6rem;
+  background: var(--sl-color-gray-7, var(--sl-color-black));
+}
+:root[data-theme='light'] .sl-markdown-content .mermaid {
+  background: var(--sl-color-white);
+}
+
+/* Sidebar group labels. */
+.sidebar-content .large {
+  font-size: var(--sl-text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sl-color-gray-2);
+}
