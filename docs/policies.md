@@ -19,6 +19,21 @@ Two things hold in every mode:
   before any policy is asked, whatever the rules say
   ([ADR 0017](adr/0017-blocked-tools-are-denied-whatever-decides-the-rest.md)).
 
+```mermaid
+flowchart TD
+    call([An admitted call]) --> blocked{"In security.blocked_tools?"}
+    blocked -- yes --> denied([Denied])
+    blocked -- no --> mode{Which mode?}
+    mode -- no policy files --> lists[Allowlist and blocklist]
+    mode -- YAML files --> yaml[YAML rules]
+    mode -- "format: cedar" --> cedar[Cedar]
+    lists --> permitted{Permitted?}
+    yaml --> permitted
+    cedar --> permitted
+    permitted -- no --> denied
+    permitted -- yes --> guards([On to the guards])
+```
+
 ## Allowlist and blocklist
 
 With no policy files, the kernel decides from configuration alone:
@@ -66,7 +81,7 @@ permits is always denied.
 
 ### A rules file
 
-```yaml
+```yaml title="policies/tools.yaml"
 version: "1.0"
 rules:
   - id: "permit-calculator"

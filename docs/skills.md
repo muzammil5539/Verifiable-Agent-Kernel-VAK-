@@ -9,6 +9,16 @@ The alternative is a host handler: a Rust or Python function registered with
 the kernel. Host handlers go through the same policy and audit log, but run
 in your process with its permissions.
 
+```mermaid
+flowchart LR
+    build["Build the module<br/>for wasm32"] --> sign["Sign the manifest<br/>with a publisher key"]
+    sign --> load{"Kernel starts:<br/>is the key trusted?"}
+    load -- no --> skipped([Not loaded])
+    load -- yes --> call{"A call: does<br/>policy permit it?"}
+    call -- no --> refused([Refused])
+    call -- yes --> run["Run in Wasmtime<br/>memory, fuel and time limits"]
+```
+
 ## What the sandbox gives a skill
 
 - **Memory:** up to `resources.max_memory_mb` (default 256 MB). On `main`
@@ -82,7 +92,7 @@ validation and a `dealloc` export.
 
 Each skill has a YAML manifest next to its module:
 
-```yaml
+```yaml title="skill.yaml"
 name: skill_calculator          # the tool name agents call
 version: "1.0.0"
 description: "Arithmetic on two numbers, in the WASM sandbox"

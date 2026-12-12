@@ -9,6 +9,26 @@ Think of it as the checkpoint at a building's door: the agent can ask for
 anything, but every request is checked against the list, written in a ledger
 that can't be quietly edited, and only then let through.
 
+```mermaid
+flowchart LR
+    subgraph callers [Ways in]
+        py[Python SDK]
+        cli[vak command]
+        mcp[MCP server]
+        rs[Your Rust program]
+    end
+    py --> ex
+    cli --> ex
+    mcp --> ex
+    rs --> ex
+    ex[["Kernel::execute"]] --> pol[Policy and guards]
+    ex --> log[(Audit log)]
+    ex --> tools["Built-in tools<br/>host handlers<br/>WASM skills"]
+```
+
+Every way in reaches the same function, so the same rules and the same log
+apply whichever you use.
+
 ## What you get
 
 - **Deny by default.** Policies in Cedar or YAML rules decide each call, and

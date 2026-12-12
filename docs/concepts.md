@@ -17,8 +17,25 @@ every request through one function, `Kernel::execute`, in a fixed order:
 | 4. Guard | Does any guard object? Guards can only narrow. | Refused or escalated, recorded. |
 | 5. Record | Write the decision to the audit log. | The tool does not run. |
 | 6. Execute | Run the built-in, host handler or WASM skill. | The outcome is a failure. |
-| 7. Record outcome | Write a hash of the result, linked to the decision. | The response is an error. |
+| 7. Record outcome | Write a hash of the result, linked to the decision. | The tool already ran, so the response comes back without a receipt. |
 | 8. Respond | Return the result and a receipt. | |
+
+```mermaid
+flowchart TD
+    call([Tool call]) --> admit{"Stage 1: Admit<br/>known agent, tool in its scope?"}
+    admit -- yes --> budget{"Stage 2: Budget<br/>within its rate limit?"}
+    budget -- yes --> decide{"Stage 3: Decide<br/>does policy permit it?"}
+    decide -- yes --> guard{"Stage 4: Guard<br/>does any guard object?"}
+    guard -- no --> record["Stage 5: Record the decision<br/>in the audit log"]
+    record --> exec["Stage 6: Execute<br/>built-in, host handler or WASM skill"]
+    exec --> outcome["Stage 7: Record the outcome<br/>a hash of the result"]
+    outcome --> respond(["Stage 8: Respond<br/>result and receipt"])
+    admit -- no --> refused
+    budget -- no --> refused
+    decide -- no --> refused
+    guard -- deny or escalate --> refused
+    refused["Refusal recorded<br/>in the audit log"] --> nothing([Nothing runs])
+```
 
 Every path through this function writes to the log before anything runs.
 There is no other path: the Python SDK, the `vak` command and the MCP server
@@ -75,6 +92,16 @@ Certificate Transparency standard. Each call adds a **decision entry** before
 the tool runs and, if it ran, an **outcome entry** after, holding a hash of
 the result and the position of its decision.
 
+```mermaid
+flowchart TB
+    head["Signed tree head<br/>size and root hash, Ed25519"] --- n01["hash"]
+    head --- n23["hash"]
+    n01 --- e0["0: decision"]
+    n01 --- e1["1: outcome"]
+    n23 --- e2["2: refusal"]
+    n23 --- e3["3: decision"]
+```
+
 Because it is a Merkle tree:
 
 - **The root commits to everything.** Changing, removing or reordering any
@@ -87,6 +114,24 @@ Because it is a Merkle tree:
 The kernel signs the tree head (its size and root) with an Ed25519 key. A
 signed head is a public commitment: once you've published one, the operator
 can't later present a different history without the mismatch showing.
+
+One allowed call, end to end:
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant K as Kernel
+    participant L as Audit log
+    participant T as Tool
+    A->>K: execute(tool, arguments)
+    K->>K: admit, budget, decide, guard
+    K->>L: append the decision entry (leaf n)
+    K->>T: run
+    T-->>K: result
+    K->>L: append the outcome entry (leaf n+1, hash of the result)
+    L-->>K: tree head, signed with the audit key
+    K-->>A: result and receipt (leaves n and n+1, signed head)
+```
 
 Storage is a choice of adapter: in memory, JSONL (one entry per line, flushed
 on every record), or SQLite ([ADR 0007](adr/0007-one-audit-path-for-mediated-actions.md)).
