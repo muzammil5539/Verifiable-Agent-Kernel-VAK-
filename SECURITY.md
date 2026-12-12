@@ -28,4 +28,4 @@ Out of scope: the modules the docs already mark as not sound (the zero-knowledge
 
 ## Supported versions
 
-VAK has no release yet. Until 0.4.0 is published, fixes land on `main` only. After that, the latest release gets security fixes.
+The latest release gets security fixes. Fixes land on `main` first and ship in the next release.
