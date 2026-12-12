@@ -10,7 +10,7 @@ VAK sits between an AI agent and the tools it calls. Every call the agent propos
 
 Think of it as the checkpoint at a building's door: the agent can ask for anything, but every request is checked against the list, written in a ledger that can't be quietly edited, and only then let through.
 
-**[Documentation](https://vak-docs-muzammil-ff21.vercel.app)** · [Quick start](https://vak-docs-muzammil-ff21.vercel.app/quickstart.html) · [Status and roadmap](https://vak-docs-muzammil-ff21.vercel.app/status.html) · [Changelog](CHANGELOG.md)
+**[Documentation](https://vak-docs-muzammil-ff21.vercel.app)** · [Quick start](https://vak-docs-muzammil-ff21.vercel.app/quickstart/) · [Status and roadmap](https://vak-docs-muzammil-ff21.vercel.app/status/) · [Changelog](CHANGELOG.md)
 
 ## Install
 
@@ -20,7 +20,7 @@ Think of it as the checkpoint at a building's door: the agent can ask for anythi
 | Command line and MCP server | `cargo install vak-cli`, or a prebuilt binary from the [releases page](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases) |
 | Python | `pip install verifiable-agent-kernel` (import `vak`) |
 
-The current release is 0.4.0. Building from source needs Rust 1.97 or later. See [Installation](https://vak-docs-muzammil-ff21.vercel.app/installation.html) for features and platforms.
+The current release is 0.4.0. Building from source needs Rust 1.97 or later. See [Installation](https://vak-docs-muzammil-ff21.vercel.app/installation/) for features and platforms.
 
 ## What it does
 
@@ -123,7 +123,7 @@ rules:
     resource: "Tool::\"shell\""
 ```
 
-List the file in `policy.policy_paths`. See [Writing policies](https://vak-docs-muzammil-ff21.vercel.app/policies.html) and [Writing skills](https://vak-docs-muzammil-ff21.vercel.app/skills.html).
+List the file in `policy.policy_paths`. See [Writing policies](https://vak-docs-muzammil-ff21.vercel.app/policies/) and [Writing skills](https://vak-docs-muzammil-ff21.vercel.app/skills/).
 
 ## Status
 
@@ -142,18 +142,18 @@ VAK is young. What ships in 0.4.0:
 | Zero-knowledge proofs | Experimental, behind `experimental-zk`. Not a sound proof system |
 | Swarm voting | Standalone, not Byzantine fault tolerant |
 
-The [status page](https://vak-docs-muzammil-ff21.vercel.app/status.html) has the full list, the known limitations, what is on `main` but not released, and what is in development.
+The [status page](https://vak-docs-muzammil-ff21.vercel.app/status/) has the full list, the known limitations, what is on `main` but not released, and what is in development.
 
 ## Documentation
 
 The [documentation site](https://vak-docs-muzammil-ff21.vercel.app) is built from `docs/` with [mdBook](https://rust-lang.github.io/mdBook/):
 
-- **Getting started:** [Installation](https://vak-docs-muzammil-ff21.vercel.app/installation.html), [Quick start](https://vak-docs-muzammil-ff21.vercel.app/quickstart.html), [How VAK works](https://vak-docs-muzammil-ff21.vercel.app/concepts.html)
-- **Guides:** [Policies](https://vak-docs-muzammil-ff21.vercel.app/policies.html), [Skills](https://vak-docs-muzammil-ff21.vercel.app/skills.html), [Configuration](https://vak-docs-muzammil-ff21.vercel.app/configuration.html), [The `vak` command](https://vak-docs-muzammil-ff21.vercel.app/cli.html), [Python SDK](https://vak-docs-muzammil-ff21.vercel.app/python-sdk.html), [Deploying](https://vak-docs-muzammil-ff21.vercel.app/production-deployment.html), [Security hardening](https://vak-docs-muzammil-ff21.vercel.app/security-hardening.html), [Troubleshooting](https://vak-docs-muzammil-ff21.vercel.app/troubleshooting.html)
+- **Getting started:** [Installation](https://vak-docs-muzammil-ff21.vercel.app/installation/), [Quick start](https://vak-docs-muzammil-ff21.vercel.app/quickstart/), [How VAK works](https://vak-docs-muzammil-ff21.vercel.app/concepts/)
+- **Guides:** [Policies](https://vak-docs-muzammil-ff21.vercel.app/policies/), [Skills](https://vak-docs-muzammil-ff21.vercel.app/skills/), [Configuration](https://vak-docs-muzammil-ff21.vercel.app/configuration/), [The `vak` command](https://vak-docs-muzammil-ff21.vercel.app/cli/), [Python SDK](https://vak-docs-muzammil-ff21.vercel.app/python-sdk/), [Deploying](https://vak-docs-muzammil-ff21.vercel.app/production-deployment/), [Security hardening](https://vak-docs-muzammil-ff21.vercel.app/security-hardening/), [Troubleshooting](https://vak-docs-muzammil-ff21.vercel.app/troubleshooting/)
 - **Design:** [decision records](docs/adr/), [design rationale](docs/architecture-v2.md)
 - **API reference:** [docs.rs/vak](https://docs.rs/vak)
 
-`mdbook serve` previews the site locally, and Vercel rebuilds it on every push to `main`.
+The site is built from `docs/` with [Starlight](https://starlight.astro.build): `cd site && npm ci && npm run dev` previews it locally, and Vercel rebuilds it on every push to `main`.
 
 ## Repository layout
 
@@ -166,7 +166,7 @@ The [documentation site](https://vak-docs-muzammil-ff21.vercel.app) is built fro
 | `python/` | Python SDK over the native module |
 | `policies/` | Example YAML and Cedar policies |
 | `examples/` | Rust and Python examples, and agent framework integrations |
-| `docs/` | The documentation site |
+| `docs/` | The documentation, published as a site by `site/` |
 | `.github/skills/` | WASM skill crates |
 
 ## Development

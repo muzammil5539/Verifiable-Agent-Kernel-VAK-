@@ -1,8 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "bash scripts/vercel-install-mdbook.sh",
-  "buildCommand": "/tmp/mdbook build",
-  "outputDirectory": "target/site",
-  "cleanUrls": true
+  "installCommand": "cd site && npm ci",
+  "buildCommand": "cd site && npm run build",
+  "outputDirectory": "site/dist",
+  "redirects": [
+    { "source": "/adr/index.html", "destination": "/adr/", "permanent": true },
+    { "source": "/adr/:page([a-z0-9-]+).html", "destination": "/adr/:page/", "permanent": true },
+    { "source": "/:page((?!404)[a-z0-9-]+).html", "destination": "/:page/", "permanent": true }
+  ]
 }
