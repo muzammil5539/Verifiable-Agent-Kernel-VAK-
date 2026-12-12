@@ -408,6 +408,11 @@ pub struct Decision {
     pub evaluation_time_us: u64,
     /// Whether this was a cached result
     pub cached: bool,
+    /// The memory limit the permitting rules set, in bytes: the smallest
+    /// `memory_limit_bytes` of the permit rules that match. `None` if none
+    /// sets one, and always `None` on a denial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_limit_bytes: Option<u64>,
 }
 
 impl Decision {
@@ -419,6 +424,7 @@ impl Decision {
             matched_policy: None,
             evaluation_time_us: 0,
             cached: false,
+            memory_limit_bytes: None,
         }
     }
 
@@ -430,6 +436,7 @@ impl Decision {
             matched_policy: None,
             evaluation_time_us: 0,
             cached: false,
+            memory_limit_bytes: None,
         }
     }
 
@@ -473,6 +480,11 @@ pub struct CedarRule {
     pub conditions: Vec<String>,
     /// Human-readable description
     pub description: Option<String>,
+    /// A memory limit, in bytes, for the calls this rule permits. Only a
+    /// permit rule takes one. When several matching permit rules set a
+    /// limit, the smallest holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_limit_bytes: Option<u64>,
 }
 
 /// Policy set containing multiple rules
@@ -508,6 +520,24 @@ impl PolicySet {
     }
 }
 
+/// Parses a YAML policy set and checks what the types can't: only a permit
+/// rule takes a memory limit, since a forbid rule never lets a call run.
+pub fn parse_policy_set(content: &str) -> EnforcerResult<PolicySet> {
+    let policy_set: PolicySet =
+        serde_saphyr::from_str(content).map_err(|e| EnforcerError::InvalidPolicy(e.to_string()))?;
+    if let Some(rule) = policy_set
+        .rules
+        .iter()
+        .find(|rule| rule.effect != "permit" && rule.memory_limit_bytes.is_some())
+    {
+        return Err(EnforcerError::InvalidPolicy(format!(
+            "rule '{}' is a {} rule with a memory_limit_bytes; only a permit rule takes one",
+            rule.id, rule.effect
+        )));
+    }
+    Ok(policy_set)
+}
+
 /// Default deny policy set used when no policies are loaded
 /// This implements the fail-closed requirement from Gap Analysis Section 3.2
 fn default_deny_policy_set() -> PolicySet {
@@ -520,6 +550,7 @@ fn default_deny_policy_set() -> PolicySet {
             resource: "*".to_string(),
             conditions: vec![],
             description: Some("Default deny rule - no policies loaded (fail-closed)".to_string()),
+            memory_limit_bytes: None,
         }],
         version: Some("default-deny-v1".to_string()),
         modified: Some(
@@ -644,9 +675,9 @@ impl CedarEnforcer {
             EnforcerError::IoError(format!("{}: {}", path.display(), e))
         })?;
 
-        let policy_set: PolicySet = serde_saphyr::from_str(&content).map_err(|e| {
+        let policy_set = parse_policy_set(&content).map_err(|e| {
             error!(path = %path.display(), error = %e, "Invalid policy format");
-            EnforcerError::InvalidPolicy(e.to_string())
+            e
         })?;
 
         let added = policy_set.rules.len();
@@ -699,13 +730,13 @@ impl CedarEnforcer {
             EnforcerError::IoError(format!("{}: {}", path.display(), e))
         })?;
 
-        let policy_set: PolicySet = serde_saphyr::from_str(&content).map_err(|e| {
+        let policy_set = parse_policy_set(&content).map_err(|e| {
             error!(
                 path = %path.display(),
                 error = %e,
                 "Invalid policy format - using default-deny"
             );
-            EnforcerError::InvalidPolicy(e.to_string())
+            e
         })?;
 
         info!(
@@ -724,9 +755,9 @@ impl CedarEnforcer {
 
     /// Load policies from a string
     pub async fn load_policies_from_str(&self, content: &str) -> EnforcerResult<()> {
-        let policy_set: PolicySet = serde_saphyr::from_str(content).map_err(|e| {
+        let policy_set = parse_policy_set(content).map_err(|e| {
             error!(error = %e, "Invalid policy format - using default-deny");
-            EnforcerError::InvalidPolicy(e.to_string())
+            e
         })?;
 
         let mut policies = self.policies.write().await;
@@ -882,7 +913,10 @@ impl CedarEnforcer {
             }
         }
 
-        // Check for permit rules
+        // Check for permit rules. The first that grants names the decision;
+        // every one that grants contributes its memory limit, so the
+        // tightest holds whatever order the rules are in.
+        let mut granted: Option<Decision> = None;
         for rule in &policies.rules {
             if rule.effect != "permit"
                 || !self.rule_matches(rule, &principal_uid, &action_uid, &resource_uid)
@@ -891,11 +925,17 @@ impl CedarEnforcer {
             }
             match self.conditions_hold(rule, principal, resource, context) {
                 Ok(true) => {
-                    return Ok(Decision::allow(format!(
-                        "Permitted by rule: {}",
-                        rule.description.as_deref().unwrap_or(&rule.id)
-                    ))
-                    .with_policy(rule.id.clone()));
+                    let decision = granted.get_or_insert_with(|| {
+                        Decision::allow(format!(
+                            "Permitted by rule: {}",
+                            rule.description.as_deref().unwrap_or(&rule.id)
+                        ))
+                        .with_policy(rule.id.clone())
+                    });
+                    if let Some(limit) = rule.memory_limit_bytes {
+                        decision.memory_limit_bytes =
+                            Some(decision.memory_limit_bytes.map_or(limit, |l| l.min(limit)));
+                    }
                 }
                 // A permit rule whose conditions fail (or cannot be read) simply
                 // does not grant. Evaluation falls through to default-deny.
@@ -909,6 +949,10 @@ impl CedarEnforcer {
                     continue;
                 }
             }
+        }
+
+        if let Some(decision) = granted {
+            return Ok(decision);
         }
 
         // Default decision
@@ -1195,6 +1239,7 @@ pub fn permit_rule(
         resource: resource.into(),
         conditions: vec![],
         description: None,
+        memory_limit_bytes: None,
     }
 }
 
@@ -1213,6 +1258,7 @@ pub fn forbid_rule(
         resource: resource.into(),
         conditions: vec![],
         description: None,
+        memory_limit_bytes: None,
     }
 }
 

@@ -856,6 +856,7 @@ mod tests {
                     resource: "/data/*".to_string(),
                     conditions: vec![],
                     description: None,
+                    memory_limit_bytes: None,
                 },
                 CedarRule {
                     id: "deny_delete_audit".to_string(),
@@ -865,6 +866,7 @@ mod tests {
                     resource: "audit_log".to_string(),
                     conditions: vec![],
                     description: None,
+                    memory_limit_bytes: None,
                 },
             ],
             version: None,
@@ -915,6 +917,7 @@ mod tests {
             resource: "/data/*".to_string(),
             conditions: vec![],
             description: None,
+            memory_limit_bytes: None,
         };
 
         let rule_b = CedarRule {
@@ -925,6 +928,7 @@ mod tests {
             resource: "/data/secret".to_string(),
             conditions: vec![],
             description: None,
+            memory_limit_bytes: None,
         };
 
         assert!(rules_overlap(&rule_a, &rule_b));

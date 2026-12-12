@@ -483,6 +483,7 @@ mod policy_analyzer_tests {
             resource: "audit_log".to_string(),
             conditions: vec![],
             description: Some("This should violate audit log protection".to_string()),
+            memory_limit_bytes: None,
         });
 
         let report = analyzer.analyze(&policies).await.unwrap();
