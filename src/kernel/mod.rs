@@ -1036,6 +1036,37 @@ impl Kernel {
             return Err(KernelError::PolicyViolation { policy_id, reason });
         }
 
+        // A memory limit a guard set can only hold in a WASM skill too.
+        let guard_limit = checks
+            .as_ref()
+            .and_then(GuardChecks::memory_limit)
+            .map(|(bytes, guard)| (bytes, guard.to_string()));
+        if let Some((limit, guard)) = &guard_limit {
+            if self.runs_in_process(&request.tool_name).await {
+                let reason = format!(
+                    "guard '{guard}' sets a memory limit of {limit} bytes on {}, which runs \
+                     in the kernel's process, where a per-call memory limit can't hold; only \
+                     WASM skills take one, so nothing ran",
+                    request.tool_name
+                );
+                warn!(agent_id = %agent_id, tool = %request.tool_name, %guard, "Guard memory limit on an in-process tool refused");
+                let mut entry = AuditEntry::new(
+                    *agent_id,
+                    *session_id,
+                    request.tool_name.clone(),
+                    deny(reason.clone(), "kernel.memory_limit"),
+                );
+                if let Some(checks) = checks {
+                    entry = entry.with_guards(checks);
+                }
+                self.record_refusal(recorded(entry, &args_label)).await;
+                return Err(KernelError::PolicyViolation {
+                    policy_id: "kernel.memory_limit".to_string(),
+                    reason,
+                });
+            }
+        }
+
         // Stage 5: Record the decision, with what the guards said, *before*
         // acting on it.
         let mut decision_entry = AuditEntry::new(
@@ -1055,15 +1086,18 @@ impl Kernel {
             }
         })?;
 
-        // Stage 6: Execute, under the tighter of the call's own memory limit
-        // and the one the policy set.
-        let request = match decision.memory_limit_bytes() {
-            Some(limit) => {
-                let bytes = request
-                    .memory_limit_bytes
-                    .map_or(limit, |own| own.min(limit));
-                request.with_memory_limit(bytes)
-            }
+        // Stage 6: Execute, under the smallest of the call's own memory
+        // limit, the policy's and the guards'.
+        let limit = [
+            request.memory_limit_bytes,
+            decision.memory_limit_bytes(),
+            guard_limit.map(|(bytes, _)| bytes),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let request = match limit {
+            Some(bytes) => request.with_memory_limit(bytes),
             None => request,
         };
         let start_time = std::time::Instant::now();
@@ -1297,7 +1331,7 @@ impl Kernel {
             let verdict = self.run_guard(registered, request).await;
             let rule = format!("guard.{name}");
             let refusal = match &verdict {
-                GuardVerdict::Pass | GuardVerdict::Abstain => None,
+                GuardVerdict::Pass | GuardVerdict::Limit { .. } | GuardVerdict::Abstain => None,
                 GuardVerdict::Deny { reason } => Some(deny(
                     format!("Guard '{name}' denied the call: {reason}"),
                     &rule,
