@@ -18,12 +18,19 @@
 //! The registry is not trusted. Every name and version, the caller's or a
 //! dependency's the registry lists, is checked before it reaches a URL or
 //! a path; every binary, downloaded or cached, must match its version's
-//! SHA-256; downloads are capped; dependency chains end. Signatures are
-//! not verified here: with `verify_signatures` (the default), `install`
-//! refuses with [`MarketplaceError::SignatureUnverifiable`]. The kernel's
-//! skill registry verifies signed skills when it loads them (docs/adr/0005),
-//! and the manifest `install` writes is unsigned, so a strict registry
-//! refuses it.
+//! SHA-256; downloads are capped; dependency chains end.
+//!
+//! With `verify_signatures` (the default), `install` fetches the version's
+//! publisher-signed manifest (`GET /skills/{name}/versions/{version}/manifest`,
+//! as `make skills` packages it) and checks its Ed25519 signature over the
+//! downloaded binary against `trusted_keys`, before writing anything
+//! (docs/adr/0024). It writes that manifest as delivered, so the kernel's
+//! skill registry checks the same signature again when it loads the skill
+//! (docs/adr/0005), and the skill gets the permissions its publisher
+//! signed. With no `trusted_keys`, it refuses
+//! ([`MarketplaceError::SignatureUnverifiable`]). Without
+//! `verify_signatures`, it writes an unsigned manifest with no permissions,
+//! which only a registry that allows unsigned skills loads.
 //!
 //! # Example
 //!
@@ -71,10 +78,16 @@ pub struct MarketplaceConfig {
     pub timeout_ms: u64,
     /// Maximum concurrent downloads
     pub max_concurrent_downloads: usize,
-    /// Verify signatures on download. Not implemented, so with this on
-    /// `install` refuses every skill ([`MarketplaceError::SignatureUnverifiable`]).
-    /// It used to install them unverified.
+    /// Install only skills whose manifest a key in `trusted_keys` signed,
+    /// over the binary downloaded. With no keys listed, `install` refuses
+    /// every skill ([`MarketplaceError::SignatureUnverifiable`]). It used to
+    /// install them unverified.
     pub verify_signatures: bool,
+    /// Hex Ed25519 public keys whose signatures `install` accepts. Use the
+    /// kernel's `security.trusted_skill_keys`: the kernel checks the
+    /// signature again with those when it loads the skill.
+    #[serde(default)]
+    pub trusted_keys: Vec<String>,
     /// Allow prerelease versions (`1.0.0-beta`). Without it `install`
     /// refuses them; the setting used to be ignored.
     pub allow_prerelease: bool,
@@ -89,6 +102,9 @@ pub struct MarketplaceConfig {
 fn default_max_download_bytes() -> usize {
     64 * 1024 * 1024
 }
+
+/// The largest signed manifest `install` fetches, in bytes.
+pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 
 /// How deep `install` follows dependencies before giving up.
 pub const MAX_DEPENDENCY_DEPTH: usize = 16;
@@ -166,6 +182,7 @@ impl Default for MarketplaceConfig {
             verify_signatures: true,
             allow_prerelease: false,
             trusted_publishers: Vec::new(),
+            trusted_keys: Vec::new(),
             max_download_bytes: default_max_download_bytes(),
         }
     }
@@ -197,6 +214,12 @@ impl MarketplaceConfig {
     /// Add trusted publisher
     pub fn with_trusted_publisher(mut self, publisher: impl Into<String>) -> Self {
         self.trusted_publishers.push(publisher.into());
+        self
+    }
+
+    /// Accept skills signed by `key`, a hex Ed25519 public key.
+    pub fn with_trusted_key(mut self, key: impl Into<String>) -> Self {
+        self.trusted_keys.push(key.into());
         self
     }
 }
@@ -614,20 +637,23 @@ pub enum MarketplaceError {
     #[error("Permission denied: {0}")]
     PermissionDenied(String),
 
-    /// Invalid signature
-    #[error("Invalid signature for skill {name}")]
+    /// The signed manifest is missing, malformed, signed by a key not in
+    /// `trusted_keys`, or doesn't cover this skill and binary.
+    #[error("Invalid signature for skill {name}: {reason}")]
     InvalidSignature {
         /// Name of the skill with the invalid signature
         name: String,
+        /// What is wrong with it
+        reason: String,
     },
 
-    /// `verify_signatures` is on, and the marketplace can't verify a
-    /// signature, so it installs nothing.
+    /// `verify_signatures` is on with no `trusted_keys`, so no signature
+    /// can verify and nothing is installed.
     #[error(
-        "can't verify the signature of {name}: marketplace downloads aren't \
-         signature-checked; the kernel's skill registry verifies signed skills \
-         when it loads them (docs/adr/0005). Set verify_signatures: false to \
-         install unverified."
+        "can't verify the signature of {name}: verify_signatures is on and no \
+         trusted_keys are listed. List the publisher keys the kernel trusts \
+         (security.trusted_skill_keys; docs/adr/0024), or set \
+         verify_signatures: false to install unverified."
     )]
     SignatureUnverifiable {
         /// Name of the skill that wasn't installed
@@ -913,7 +939,12 @@ impl MarketplaceClient {
     /// Installs a skill version and, first, its non-optional dependencies.
     ///
     /// Refuses, before writing anything:
-    /// - with `verify_signatures`, everything ([`MarketplaceError::SignatureUnverifiable`]);
+    /// - with `verify_signatures` and no `trusted_keys`, everything
+    ///   ([`MarketplaceError::SignatureUnverifiable`]);
+    /// - with `verify_signatures`, a version whose signed manifest is
+    ///   missing, names another skill, version or module file, or isn't
+    ///   signed by a trusted key over the binary downloaded
+    ///   ([`MarketplaceError::InvalidSignature`]);
     /// - a name or version that can't be used in a path or URL;
     /// - a version the skill doesn't list, a yanked one, or a prerelease
     ///   without `allow_prerelease`;
@@ -922,8 +953,10 @@ impl MarketplaceClient {
     ///   SHA-256, or a download over `max_download_bytes`;
     /// - a dependency cycle, or dependencies over [`MAX_DEPENDENCY_DEPTH`] deep.
     ///
-    /// The manifest written is the registry's [`SkillManifest`](super::registry::SkillManifest),
-    /// unsigned, with no permissions and schemas that accept any JSON.
+    /// With `verify_signatures`, the manifest written is the signed one, as
+    /// delivered. Without, it is a [`SkillManifest`](super::registry::SkillManifest)
+    /// built from the registry's listing: unsigned, with no permissions and
+    /// schemas that accept any JSON.
     pub async fn install(
         &self,
         name: &str,
@@ -943,11 +976,27 @@ impl MarketplaceClient {
         let start = std::time::Instant::now();
         check_name(name)?;
         check_version(version)?;
-        if self.config.verify_signatures {
-            return Err(MarketplaceError::SignatureUnverifiable {
-                name: name.to_string(),
-            });
-        }
+        let verifier = if self.config.verify_signatures {
+            if self.config.trusted_keys.is_empty() {
+                return Err(MarketplaceError::SignatureUnverifiable {
+                    name: name.to_string(),
+                });
+            }
+            let config = super::registry::SignatureConfig {
+                trusted_keys: self.config.trusted_keys.clone(),
+                ..super::registry::SignatureConfig::strict()
+            };
+            Some(
+                super::signing::SkillSignatureVerifier::try_new(config).map_err(|e| {
+                    MarketplaceError::InvalidSignature {
+                        name: name.to_string(),
+                        reason: format!("trusted_keys: {e}"),
+                    }
+                })?,
+            )
+        } else {
+            None
+        };
         if chain.iter().any(|outer| outer == name) {
             return Err(MarketplaceError::DependencyResolutionFailed(format!(
                 "dependency cycle: {} -> {name}",
@@ -1033,6 +1082,15 @@ impl MarketplaceClient {
                 .map_err(|e| MarketplaceError::CacheError(e.to_string()))?;
         }
 
+        // The publisher's signed manifest, checked over these exact bytes.
+        let signed_manifest = match &verifier {
+            Some(verifier) => Some(
+                self.signed_manifest(name, version, &wasm_bytes, verifier)
+                    .await?,
+            ),
+            None => None,
+        };
+
         // Dependencies first, so a failing one leaves this skill uninstalled.
         chain.push(name.to_string());
         let mut dependencies = Vec::new();
@@ -1063,26 +1121,12 @@ impl MarketplaceClient {
         std::fs::write(&install_path, &wasm_bytes)
             .map_err(|e| MarketplaceError::IoError(e.to_string()))?;
 
-        // The manifest is serialized, not formatted: the description is the
-        // registry's, and a newline in it used to add manifest keys, such
-        // as permissions.
-        let manifest = super::registry::SkillManifest {
-            name: name.to_string(),
-            version: version.to_string(),
-            description: skill.description.clone(),
-            author: Some(skill.publisher.name.clone()),
-            permissions: super::registry::SkillPermissions::default(),
-            input_schema: serde_json::json!({}),
-            output_schema: serde_json::json!({}),
-            wasm_path: PathBuf::from(format!("{name}.wasm")),
-            signed_by: None,
-            signature: None,
+        let manifest_content = match signed_manifest {
+            Some(delivered) => delivered,
+            None => self.unsigned_manifest(name, version, &skill)?,
         };
-        let manifest_content = serde_saphyr::to_string(&manifest)
-            .map_err(|e| MarketplaceError::SerializationError(e.to_string()))?;
         std::fs::write(install_dir.join("manifest.yaml"), manifest_content)
             .map_err(|e| MarketplaceError::IoError(e.to_string()))?;
-
         let result = InstallResult {
             name: name.to_string(),
             version: version.to_string(),
@@ -1109,14 +1153,105 @@ impl MarketplaceClient {
         Ok(result)
     }
 
+    /// The manifest an unverified install writes: the registry's listing,
+    /// unsigned, with no permissions.
+    fn unsigned_manifest(
+        &self,
+        name: &str,
+        version: &str,
+        skill: &MarketplaceSkill,
+    ) -> Result<String, MarketplaceError> {
+        // Serialized, not formatted: the description is the registry's, and
+        // a newline in it used to add manifest keys, such as permissions.
+        let manifest = super::registry::SkillManifest {
+            name: name.to_string(),
+            version: version.to_string(),
+            description: skill.description.clone(),
+            author: Some(skill.publisher.name.clone()),
+            permissions: super::registry::SkillPermissions::default(),
+            input_schema: serde_json::json!({}),
+            output_schema: serde_json::json!({}),
+            wasm_path: PathBuf::from(format!("{name}.wasm")),
+            signed_by: None,
+            signature: None,
+        };
+        serde_saphyr::to_string(&manifest)
+            .map_err(|e| MarketplaceError::SerializationError(e.to_string()))
+    }
+
+    /// Fetches the version's signed manifest and checks it covers `name`,
+    /// `version` and `module`, signed by a trusted key. Returns it as
+    /// delivered.
+    async fn signed_manifest(
+        &self,
+        name: &str,
+        version: &str,
+        module: &[u8],
+        verifier: &super::signing::SkillSignatureVerifier,
+    ) -> Result<String, MarketplaceError> {
+        let invalid = |reason: String| MarketplaceError::InvalidSignature {
+            name: name.to_string(),
+            reason,
+        };
+        let url = format!(
+            "{}/skills/{}/versions/{}/manifest",
+            self.config.registry_url, name, version
+        );
+        let bytes = self
+            .fetch_capped(
+                &url,
+                MAX_MANIFEST_BYTES,
+                &format!("the manifest of {name} {version}"),
+            )
+            .await
+            .map_err(|e| invalid(format!("no signed manifest: {e}")))?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| invalid("the signed manifest isn't UTF-8".to_string()))?;
+        let manifest: super::registry::SkillManifest = serde_saphyr::from_str(&text)
+            .map_err(|e| invalid(format!("the signed manifest doesn't parse: {e}")))?;
+        if manifest.name != name || manifest.version != version {
+            return Err(invalid(format!(
+                "the signed manifest is for {} {}",
+                manifest.name, manifest.version
+            )));
+        }
+        // `wasm_path` isn't signed; the module sits beside the manifest.
+        if manifest.wasm_path != std::path::Path::new(&format!("{name}.wasm")) {
+            return Err(invalid(format!(
+                "the signed manifest's wasm_path is {}, not {name}.wasm",
+                manifest.wasm_path.display()
+            )));
+        }
+        verifier
+            .verify(&manifest, &super::signing::module_digest(module))
+            .map_err(|e| invalid(e.to_string()))?;
+        Ok(text)
+    }
+
     /// Downloads a version's binary, refusing one over `max_download_bytes`.
     async fn download(&self, name: &str, version: &str) -> Result<Vec<u8>, MarketplaceError> {
         let wasm_url = format!(
             "{}/skills/{}/versions/{}/download",
             self.config.registry_url, name, version
         );
+        self.fetch_capped(
+            &wasm_url,
+            self.config.max_download_bytes,
+            &format!("{name} {version}"),
+        )
+        .await
+    }
+
+    /// GETs `url`, refusing a body over `limit` bytes. `what` names it in
+    /// errors.
+    async fn fetch_capped(
+        &self,
+        url: &str,
+        limit: usize,
+        what: &str,
+    ) -> Result<Vec<u8>, MarketplaceError> {
         let mut response = self
-            .request(reqwest::Method::GET, &wasm_url)
+            .request(reqwest::Method::GET, url)
             .send()
             .await
             .map_err(|e| MarketplaceError::DownloadFailed(e.to_string()))?;
@@ -1129,10 +1264,9 @@ impl MarketplaceClient {
         }
 
         // The whole body used to be read into memory, however large.
-        let limit = self.config.max_download_bytes;
         let too_large = || {
             MarketplaceError::DownloadFailed(format!(
-                "{name} {version} is larger than the {limit}-byte limit"
+                "{what} is larger than the {limit}-byte limit"
             ))
         };
         if response
@@ -2033,7 +2167,7 @@ mod tests {
             err,
             MarketplaceError::SignatureUnverifiable { .. }
         ));
-        assert!(err.to_string().contains("docs/adr/0005"), "{err}");
+        assert!(err.to_string().contains("trusted_keys"), "{err}");
         assert!(registry.requests().is_empty(), "refused before any request");
         assert!(MarketplaceConfig::default().verify_signatures);
 
@@ -2050,6 +2184,173 @@ mod tests {
         registry.publish(&by_acme, "1.0.0", b"\0asm calc");
         listed.clear_cache();
         listed.install("calc", "1.0.0").await.unwrap();
+    }
+
+    /// A publisher's key, the same every run.
+    fn publisher_key(seed: u8) -> ed25519_dalek::SigningKey {
+        ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
+    }
+
+    fn public_hex(key: &ed25519_dalek::SigningKey) -> String {
+        hex::encode(key.verifying_key().to_bytes())
+    }
+
+    /// `name` `version`'s manifest, as `make skills` packages it, signed
+    /// by `key` over `wasm` after `edit` changes it.
+    fn signed_manifest(
+        name: &str,
+        version: &str,
+        wasm: &[u8],
+        key: &ed25519_dalek::SigningKey,
+        edit: impl FnOnce(&mut super::super::registry::SkillManifest),
+    ) -> String {
+        let mut manifest = super::super::registry::SkillManifest {
+            name: name.to_string(),
+            version: version.to_string(),
+            description: format!("{name}, signed"),
+            author: Some("Acme".to_string()),
+            permissions: super::super::registry::SkillPermissions {
+                env_vars: vec!["CALC_PRECISION".to_string()],
+                max_memory_mb: 32,
+                ..Default::default()
+            },
+            input_schema: serde_json::json!({"type": "object", "properties": {"x": {"type": "number"}}}),
+            output_schema: serde_json::json!({"type": "number"}),
+            wasm_path: PathBuf::from(format!("{name}.wasm")),
+            signed_by: None,
+            signature: None,
+        };
+        super::super::signing::sign_skill(&mut manifest, wasm, key).unwrap();
+        edit(&mut manifest);
+        serde_saphyr::to_string(&manifest).unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_a_verified_install_writes_the_signed_manifest_the_kernel_loads() {
+        let registry = Registry::start().await;
+        let key = publisher_key(7);
+        let mut calc = skill("calc", &["1.0.0"]);
+        calc.dependencies = vec![dependency("mathlib", "2.0.0", false)];
+        let (calc_wasm, lib_wasm) = (b"\0asm calc".as_slice(), b"\0asm mathlib".as_slice());
+        registry.publish(&calc, "1.0.0", calc_wasm);
+        registry.publish(&skill("mathlib", &["2.0.0"]), "2.0.0", lib_wasm);
+        let calc_manifest = signed_manifest("calc", "1.0.0", calc_wasm, &key, |_| {});
+        registry.route(
+            "GET /skills/calc/versions/1.0.0/manifest",
+            ok(calc_manifest.clone()),
+        );
+        registry.route(
+            "GET /skills/mathlib/versions/2.0.0/manifest",
+            ok(signed_manifest("mathlib", "2.0.0", lib_wasm, &key, |_| {})),
+        );
+        let (client, dir) = connect(&registry, |c| MarketplaceConfig {
+            verify_signatures: true,
+            ..c.with_trusted_key(public_hex(&key))
+        })
+        .await;
+
+        let installed = client.install("calc", "1.0.0").await.unwrap();
+        assert_eq!(installed.dependencies[0].name, "mathlib", "verified too");
+        let manifest_path = installed.install_path.with_file_name("manifest.yaml");
+        assert_eq!(
+            std::fs::read_to_string(&manifest_path).unwrap(),
+            calc_manifest,
+            "written as delivered"
+        );
+
+        // The kernel's registry, trusting the same key, loads both and
+        // grants the permissions the publisher signed.
+        let mut skills = super::super::registry::SkillRegistry::new_with_signature_config(
+            dir.path().join("installed"),
+            super::super::registry::SignatureConfig::strict().with_trusted_key(public_hex(&key)),
+        );
+        assert_eq!(skills.load_all_skills().unwrap().len(), 2);
+        let loaded = skills.get_skill_by_name("calc").unwrap();
+        assert_eq!(loaded.permissions.env_vars, ["CALC_PRECISION"]);
+        assert_eq!(loaded.permissions.max_memory_mb, 32);
+    }
+
+    #[tokio::test]
+    async fn test_a_verified_install_refuses_what_the_signature_doesnt_cover() {
+        let registry = Registry::start().await;
+        let (key, stranger) = (publisher_key(7), publisher_key(9));
+        let wasm = b"\0asm calc".as_slice();
+        registry.publish(&skill("calc", &["1.0.0"]), "1.0.0", wasm);
+        let (client, dir) = connect(&registry, |c| MarketplaceConfig {
+            verify_signatures: true,
+            ..c.with_trusted_key(public_hex(&key))
+        })
+        .await;
+        let route = "GET /skills/calc/versions/1.0.0/manifest";
+
+        let cases: Vec<(&str, Route)> = vec![
+            ("no signed manifest", status(404, "")),
+            ("doesn't parse", ok("name: [")),
+            (
+                "not in the trusted key set",
+                ok(signed_manifest("calc", "1.0.0", wasm, &stranger, |_| {})),
+            ),
+            (
+                "does not cover",
+                ok(signed_manifest(
+                    "calc",
+                    "1.0.0",
+                    b"\0asm other",
+                    &key,
+                    |_| {},
+                )),
+            ),
+            (
+                "does not cover",
+                ok(signed_manifest("calc", "1.0.0", wasm, &key, |m| {
+                    m.permissions.network = true
+                })),
+            ),
+            (
+                "is for calc 0.9.0",
+                ok(signed_manifest("calc", "0.9.0", wasm, &key, |_| {})),
+            ),
+            (
+                "not calc.wasm",
+                ok(signed_manifest("calc", "1.0.0", wasm, &key, |m| {
+                    m.wasm_path = PathBuf::from("../../elsewhere.wasm")
+                })),
+            ),
+            (
+                "signed_by and signature",
+                ok(signed_manifest("calc", "1.0.0", wasm, &key, |m| {
+                    m.signature = None
+                })),
+            ),
+        ];
+        for (expected, delivered) in cases {
+            registry.route(route, delivered);
+            let err = client.install("calc", "1.0.0").await.unwrap_err();
+            assert!(
+                matches!(err, MarketplaceError::InvalidSignature { .. }),
+                "{expected}: {err}"
+            );
+            assert!(err.to_string().contains(expected), "{expected}: {err}");
+            assert!(
+                !dir.path().join("installed").exists(),
+                "{expected}: nothing installed"
+            );
+        }
+
+        let mut oversized = signed_manifest("calc", "1.0.0", wasm, &key, |_| {}).into_bytes();
+        oversized.resize(MAX_MANIFEST_BYTES + 1, b' ');
+        registry.route(route, ok(oversized));
+        let err = client.install("calc", "1.0.0").await.unwrap_err();
+        assert!(err.to_string().contains("byte limit"), "{err}");
+
+        // A malformed trusted key is refused, not silently ignored.
+        let (bad, _dir) = connect(&registry, |c| MarketplaceConfig {
+            verify_signatures: true,
+            ..c.with_trusted_key("not-a-key")
+        })
+        .await;
+        let err = bad.install("calc", "1.0.0").await.unwrap_err();
+        assert!(err.to_string().contains("trusted_keys"), "{err}");
     }
 
     #[tokio::test]

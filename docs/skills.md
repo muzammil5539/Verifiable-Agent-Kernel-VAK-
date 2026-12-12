@@ -155,6 +155,33 @@ to `allowed_tools`, or permit `Tool::"skill_calculator"` in your rules.
 From Python, `kernel.load_skill("path/to/skill.yaml")` loads one more skill at
 run time, verified the same way.
 
+## Installing from a registry
+
+`vak::sandbox::marketplace::MarketplaceClient` installs skills from a remote
+registry (unreleased). With `verify_signatures`, the default, it installs a
+version only if the registry serves its signed manifest at
+`/skills/{name}/versions/{version}/manifest`, as `make skills` packages it, and
+a key in `trusted_keys` signed it over the binary it downloaded. List the same
+keys as `security.trusted_skill_keys`, since the kernel checks the signature
+again when it loads the skill:
+
+```rust
+use vak::sandbox::marketplace::{MarketplaceClient, MarketplaceConfig};
+
+let config = MarketplaceConfig {
+    registry_url: "https://registry.example/v1".into(),
+    ..MarketplaceConfig::default()
+}
+.with_cache_dir("/opt/vak/cache")
+.with_trusted_key("<publisher public key, hex>");
+MarketplaceClient::new(config).await?.install("calculator", "1.0.0").await?;
+```
+
+Skills land in `installed/<name>/` beside the cache directory (here
+`/opt/vak/installed`), so point `security.skills_path` there. A verified skill
+gets the permissions its publisher signed; the registry's own permission list
+grants nothing.
+
 ## Calling a skill
 
 ```bash

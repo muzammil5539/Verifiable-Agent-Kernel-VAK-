@@ -216,16 +216,13 @@ request path. In order of leverage:
          reads the stored objects back.
       2. **Run the backend against MinIO in CI.** The signer is checked against
          AWS's published examples and a local stand-in, never a real store.
-- [ ] **Verified marketplace installs (finding K14).** With
-      `verify_signatures`, the default, `MarketplaceClient::install` refuses
-      every skill: it can't verify a signature, and a key the registry
-      supplies proves nothing against that registry. Have the registry deliver
-      the skill registry's own signed manifest (docs/adr/0005, signed with a
-      key in `security.trusted_skill_keys`) and write it as delivered, so the
-      kernel verifies it at load. Also resolve dependency version ranges (a
-      `version_req` is used as an exact version) and map
-      `required_permissions` to `SkillPermissions` (installed manifests grant
-      none).
+- [ ] **Marketplace installs, the rest (finding K14).** ~~Verified
+      installs~~ done (docs/adr/0024): with `verify_signatures`, `install`
+      checks the publisher's signed manifest against `trusted_keys` and writes
+      it as delivered, so the skill gets the permissions its publisher signed;
+      the registry's `required_permissions` list grants nothing. Still open:
+      resolve dependency version ranges (a `version_req` is used as an exact
+      version).
 - [ ] **Gate high-risk actions on the neuro-symbolic reasoner.** PRM scoring,
       the Datalog safety engine (`src/reasoner/datalog.rs`), and the Z3
       verification gateway are implemented and unit-tested, but
