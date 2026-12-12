@@ -183,9 +183,10 @@ them. This is the same rule as ADR 0013's floors that could never apply.
   it, or `..Default::default()`.
 - **Breaking, for older binaries.** An older binary can't open a log written with
   labels, as with guard and outcome records.
-- **Python.** The binding shows a recorded label in an audit entry's details. It has no
-  way yet to declare labels or read a result's label. `execute_tool` still tracks the
-  agent's context when labels are on.
+- **Python.** The binding shows a recorded label in an audit entry's details. Since
+  this record was written, `execute_tool` takes a declared label and returns the
+  result's, through `Kernel::execute_labeled`, and `PolicyConfig.labels` turns labels
+  on from the SDK.
 
 ## Considered options
 

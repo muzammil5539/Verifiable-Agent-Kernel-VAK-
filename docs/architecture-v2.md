@@ -285,7 +285,8 @@ level** once implemented.
     so a call's arguments get the whole context label. Policies read it as
     `context.args_*`. A separate `context.integrity` waits for value handles.
   - **Declared labels only raise.** An agent declares them with
-    `Kernel::execute_labeled` and `Labeled<T>`.
+    `Kernel::execute_labeled` and `Labeled<T>`, or from Python with
+    `execute_tool(..., label=...)`, which also returns the result's label.
   - **Results.** A result's label is its tool's source label (`policy.labels.sources`)
     joined with its arguments'. Unlisted tools are untrusted, except the built-ins.
   - **Where labels go.** YAML rules read `context.args_integrity`, `args_public`,

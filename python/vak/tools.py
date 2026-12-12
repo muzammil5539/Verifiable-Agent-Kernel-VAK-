@@ -35,6 +35,8 @@ class ToolRequest:
         timeout_ms: Maximum execution time in milliseconds.
         memory_limit_bytes: Maximum memory allocation for the tool.
         request_id: Optional unique identifier for this request.
+        label: The label of data in ``parameters`` the kernel never
+            returned, with labels on (see ``VakKernel.execute_tool``).
     """
     tool_id: str
     agent_id: str
@@ -45,6 +47,7 @@ class ToolRequest:
     # kernel refuses a call that asks for less than it enforces.
     memory_limit_bytes: int = 128 * 1024 * 1024
     request_id: str | None = None
+    label: dict[str, Any] | None = None
 
 
 @dataclass
@@ -63,6 +66,8 @@ class ToolResponse:
         receipt: The kernel's audit receipt for the call: the leaves that
             record its decision and outcome, and a signed tree head they
             can be proven against.
+        label: The result's information-flow label, with labels on:
+            ``integrity``, ``readers`` and ``sources``. None with labels off.
     """
     request_id: str
     success: bool
@@ -72,6 +77,7 @@ class ToolResponse:
     memory_used_bytes: int = 0
     audit_trail: list[str] = field(default_factory=list)
     receipt: dict[str, Any] | None = None
+    label: dict[str, Any] | None = None
 
     def unwrap(self) -> Any:
         """

@@ -173,6 +173,44 @@ See [Writing policies](policies.md) for the rule language.
 - In 0.4.0, two calls on one kernel at the same time, from different threads,
   fail with "Already borrowed". This is fixed on `main`.
 
+## Information-flow labels (unreleased)
+
+On `main`, `PolicyConfig(labels=LabelConfig(enabled=True))` turns on the
+kernel's labels ([ADR 0014](adr/0014-information-flow-labels-per-agent-that-only-rise.md)).
+Each agent then has a label that only rises, every response carries the
+result's label, and policies can read the label of a call's arguments.
+
+```python
+from vak import AgentConfig, KernelConfig, VakKernel
+from vak.config import LabelConfig, PolicyConfig, SecurityConfig
+
+kernel = VakKernel(config=KernelConfig(
+    security=SecurityConfig(allowed_tools=["echo"]),
+    policy=PolicyConfig(labels=LabelConfig(
+        enabled=True,
+        sources={"crm_*": {"integrity": "trusted", "readers": ["sales"]}},
+    )),
+))
+kernel.initialize()
+kernel.register_agent(AgentConfig(agent_id="analyst", name="Analyst"))
+
+# A page your framework fetched itself: declare it, since the kernel never saw it.
+page = {"integrity": "untrusted", "sources": ["tool:browser"]}
+response = kernel.execute_tool("analyst", "echo", "say", {"text": "..."}, label=page)
+response.label  # {"integrity": "untrusted", "readers": "public", "sources": [...]}
+```
+
+- A label has `integrity` (`"trusted"` or `"untrusted"`), `readers`
+  (`"public"` or a list) and `sources`. A part you leave out of a declared
+  label is the lowest: trusted, public, no sources.
+- A declared label can only raise the agent's label. Results the kernel
+  returned are already in it, so declare only data from outside.
+- `sources` gives each tool's results a label, by name pattern. A tool no
+  pattern matches is untrusted, unless it is a built-in, so list your
+  trusted Python tools there.
+- With labels off, `response.label` is `None`, and declaring a label raises
+  `ToolExecutionError` before anything runs.
+
 ## Running your own functions (unreleased)
 
 On `main`, `kernel.guard(agent_id)` wraps a Python function so every call goes

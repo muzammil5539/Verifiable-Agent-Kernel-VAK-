@@ -231,7 +231,8 @@ class Kernel:
         allowlist), ``blocked_tools``, ``default_decision`` ("allow" or
         "deny"), ``policy_enabled``, ``policy_paths``, ``enable_sandboxing``,
         ``allow_unsigned_skills``, ``timeout_ms``, ``skill_memory_mb``,
-        ``max_requests_per_minute``, ``audit_log_path``.
+        ``max_requests_per_minute``, ``audit_log_path`` and ``labels``
+        (``policy.labels``: ``enabled``, ``sources`` and ``external``).
 
         Raises:
             ValueError: For an unknown key or a wrong type: no setting is
@@ -289,6 +290,7 @@ class Kernel:
         params: Dict[str, Any],
         timeout_ms: int,
         memory_limit: int,
+        label: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Execute a tool through the kernel (``Kernel::execute``).
 
@@ -297,17 +299,21 @@ class Kernel:
         the decision before the tool runs and the outcome after, and the
         call stops at ``timeout_ms`` or the kernel's own limit, whichever is
         sooner. A WASM skill runs under ``memory_limit`` when it is tighter
-        than the kernel's limit.
+        than the kernel's limit. With ``policy.labels.enabled``, ``label``
+        declares the label of data the kernel never returned (any of
+        ``integrity``, ``readers`` and ``sources``).
 
         Returns:
             ``request_id`` (str), ``success`` (bool), ``result`` (the tool's
-            output), ``error`` (str or None), ``execution_time_ms`` (int)
-            and ``receipt`` (the kernel's audit receipt).
+            output), ``error`` (str or None), ``execution_time_ms`` (int),
+            ``receipt`` (the kernel's audit receipt) and ``label`` (the
+            result's label, or None with labels off).
 
         Raises:
             PermissionError: The kernel's policy refused the call; ``args``
                 is ``(policy_id, reason)``. Nothing ran.
-            ValueError: The agent is not registered. Nothing ran.
+            ValueError: The agent is not registered, ``label`` isn't a
+                label, or a label was declared with labels off. Nothing ran.
             RuntimeError: The kernel refused the call for another reason (an
                 unknown tool, or a ``memory_limit`` tighter than the kernel's
                 on a tool that runs in this process). Nothing ran.

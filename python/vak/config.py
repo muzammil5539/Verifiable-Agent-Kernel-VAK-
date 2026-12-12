@@ -88,6 +88,29 @@ class AuditConfig:
 
 
 @dataclass
+class LabelConfig:
+    """Information-flow labels (ADR 0014), ``policy.labels`` in a config file.
+
+    With labels on, the kernel keeps a label for each agent that only rises,
+    labels each tool's results, and lets policies read the labels.
+    ``VakKernel.execute_tool`` takes the label of data the kernel never
+    returned and answers with the result's label.
+
+    Attributes:
+        enabled: Whether the kernel tracks labels. Off by default.
+        sources: The label on each tool's results, by tool-name pattern
+            (``*``, ``prefix*``, ``*suffix`` or an exact name), such as
+            ``{"web_fetch": {"integrity": "untrusted"}}``. A tool no
+            pattern matches is untrusted, unless it is a built-in.
+        external: Tools that send data outside, by the same patterns.
+            Policies read this as ``resource.external``.
+    """
+    enabled: bool = False
+    sources: dict[str, dict[str, Any]] = field(default_factory=dict)
+    external: list[str] = field(default_factory=list)
+
+
+@dataclass
 class PolicyConfig:
     """Policy engine configuration.
 
@@ -102,6 +125,7 @@ class PolicyConfig:
         cache_enabled: Not applied by the kernel (ADR 0011).
         cache_ttl_seconds: Not applied by the kernel (ADR 0011).
         hot_reload: Not applied by the kernel (ADR 0011).
+        labels: Information-flow labels; see ``LabelConfig``.
     """
     enabled: bool = True
     default_decision: str = "deny"
@@ -109,6 +133,7 @@ class PolicyConfig:
     cache_enabled: bool = True
     cache_ttl_seconds: int = 300
     hot_reload: bool = False
+    labels: LabelConfig = field(default_factory=LabelConfig)
 
 
 @dataclass

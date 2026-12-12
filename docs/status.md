@@ -75,10 +75,10 @@ each problem with file and line evidence.
 
 The next work, in rough priority order. Each item is open in `TODO.md`.
 
-1. **Information-flow labels, the rest of the design.** Labels in the Python
-   binding (declare a label, read the result's), value handles so arguments
-   can carry their own labels, an AgentDojo benchmark harness, and freeing an
-   agent's label when it ends.
+1. **Information-flow labels, the rest of the design.** Value handles so
+   arguments can carry their own labels, an AgentDojo benchmark harness, and
+   freeing an agent's label when it ends. The Python SDK already declares and
+   reads labels.
 2. **Limits set by guards or policy.** A guard can refuse a call but can't
    tighten its limits yet.
 3. **Signed S3 uploads** (AWS Signature V4), so the audit log can be archived

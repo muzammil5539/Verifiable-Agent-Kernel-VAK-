@@ -194,8 +194,10 @@ request path. In order of leverage:
 - [ ] **Information-flow labels, the rest of §4.4.** Slice 2d (ADR 0014) tracks
       labels and gives them to YAML policies and guards, and Cedar policies read
       them when the schema declares them (ADR 0016). Still to do, in order:
-      1. **The Python binding declares and reads labels.** `execute_tool` should
-         take a declared label and return the result's.
+      1. ~~**The Python binding declares and reads labels.**~~ Done:
+         `execute_tool(..., label=...)` declares one and `ToolResponse.label`
+         is the result's, and `PolicyConfig(labels=LabelConfig(...))` turns
+         labels on from the SDK.
       2. **Value handles,** in the manner of CaMeL or FIDES variables. The kernel
          would keep a result and hand the agent a reference, so arguments can be
          labelled more precisely than the whole context. Then `context.integrity`

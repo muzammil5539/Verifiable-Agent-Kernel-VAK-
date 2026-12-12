@@ -49,6 +49,8 @@ use std::sync::Arc;
 #[cfg(feature = "python")]
 use crate::kernel::custom_handlers::HandlerFuture;
 #[cfg(feature = "python")]
+use crate::kernel::ifc::{Label, LabelConfig, Labeled};
+#[cfg(feature = "python")]
 use crate::kernel::types::{
     AgentId, KernelError, PolicyDecision, SessionId, ToolRequest, ToolResponse,
 };
@@ -236,6 +238,30 @@ impl PyAuditEntry {
 }
 
 /// Helper to convert Python objects to serde_json::Value
+/// A label declared from Python: a dict with any of `integrity`,
+/// `readers` and `sources`. A part left out is the lowest: trusted, public,
+/// from nowhere.
+#[cfg(feature = "python")]
+fn label_from_py(label: Bound<'_, PyDict>) -> PyResult<Label> {
+    let serde_json::Value::Object(mut parts) = py_to_json(label.into_any())? else {
+        return Err(PyValueError::new_err("a label must be a dict"));
+    };
+    if let Some(key) = parts
+        .keys()
+        .find(|key| !matches!(key.as_str(), "integrity" | "readers" | "sources"))
+    {
+        return Err(PyValueError::new_err(format!(
+            "a label has integrity, readers and sources, not '{key}'"
+        )));
+    }
+    let lowest = serde_json::json!(Label::trusted());
+    for (key, value) in lowest.as_object().into_iter().flatten() {
+        parts.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+    serde_json::from_value(serde_json::Value::Object(parts))
+        .map_err(|e| PyValueError::new_err(format!("not a label: {e}")))
+}
+
 #[cfg(feature = "python")]
 fn py_to_json(obj: Bound<'_, PyAny>) -> PyResult<serde_json::Value> {
     if obj.is_none() {
@@ -570,6 +596,8 @@ impl PyKernel {
     /// - `timeout_ms` (the kernel's time limit), `skill_memory_mb`
     /// - `max_requests_per_minute`
     /// - `audit_log_path`
+    /// - `labels`: `policy.labels` (docs/adr/0014), a dict with `enabled`,
+    ///   `sources` and `external` as the configuration file spells them
     ///
     /// # Errors
     ///
@@ -660,6 +688,12 @@ impl PyKernel {
                 "audit_log_path" => {
                     config.audit.log_path =
                         Some(value.as_str().ok_or_else(|| bad(key, "a string"))?.into());
+                }
+                "labels" => {
+                    config.policy.labels = serde_json::from_value::<LabelConfig>(value.clone())
+                        .map_err(|e| {
+                            PyValueError::new_err(format!("setting 'labels' is not valid: {e}"))
+                        })?;
                 }
                 other => {
                     return Err(PyValueError::new_err(format!(
@@ -787,20 +821,30 @@ impl PyKernel {
     /// stops at `timeout_ms` or the kernel's own limit, whichever is sooner.
     ///
     /// Returns a dict with `request_id`, `success`, `result` (the tool's
-    /// output as a Python object), `error`, `execution_time_ms` and `receipt`
-    /// (the kernel's audit receipt). A tool that ran and failed has
-    /// `success` false and an `error`.
+    /// output as a Python object), `error`, `execution_time_ms`, `receipt`
+    /// (the kernel's audit receipt) and `label`. A tool that ran and failed
+    /// has `success` false and an `error`.
+    ///
+    /// With `policy.labels.enabled` the call goes through
+    /// [`Kernel::execute_labeled`] (docs/adr/0014). `label` declares the
+    /// label of data the kernel never returned, such as a page the agent
+    /// fetched itself, as a dict with any of `integrity` (`"trusted"` or
+    /// `"untrusted"`), `readers` (`"public"` or a list) and `sources` (such
+    /// as `"tool:browser"`). The result's `label` is the same shape. With
+    /// labels off, the result's `label` is `None`.
     ///
     /// # Errors
     ///
     /// Nothing runs, and the call raises:
     /// - `PermissionError` with args `(policy_id, reason)` if the kernel's
     ///   policy refuses it;
-    /// - `ValueError` if the agent isn't registered, or if `memory_limit` is
-    ///   below the memory the kernel gives every skill;
+    /// - `ValueError` if the agent isn't registered, if `memory_limit` is
+    ///   below the memory the kernel gives every skill, if `label` isn't a
+    ///   label, or if a label is declared while labels are off;
     /// - `RuntimeError` if the kernel refuses it for any other reason, such
     ///   as an unknown tool.
     #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (tool_id, agent_id, action, params, timeout_ms, memory_limit, label=None))]
     fn execute_tool<'py>(
         &self,
         py: Python<'py>,
@@ -810,9 +854,20 @@ impl PyKernel {
         params: Bound<'py, PyDict>,
         timeout_ms: u64,
         memory_limit: u64,
+        label: Option<Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         self.ensure_initialized()?;
         let agent = self.agent(agent_id)?;
+        let tracking = self.kernel.config().policy.labels.enabled;
+        let declared = match label {
+            Some(label) => Some(label_from_py(label)?),
+            None => None,
+        };
+        if declared.is_some() && !tracking {
+            return Err(PyValueError::new_err(
+                "information-flow labels are off; set policy.labels.enabled to declare a label",
+            ));
+        }
 
         let params_val = py_to_json(params.as_any().clone())?;
         let mut request = ToolRequest::new(
@@ -835,10 +890,27 @@ impl PyKernel {
 
         // Release the GIL while the tool runs.
         let (kernel, runtime) = (Arc::clone(&self.kernel), Arc::clone(&self.runtime));
-        let outcome =
-            py.detach(move || runtime.block_on(kernel.execute(&agent.id, &agent.session, request)));
+        let outcome = py.detach(move || {
+            runtime.block_on(async {
+                if tracking {
+                    let request = Labeled::new(request, declared.unwrap_or_default());
+                    kernel
+                        .execute_labeled(&agent.id, &agent.session, request)
+                        .await
+                        .map(|labeled| {
+                            let (response, label) = labeled.into_parts();
+                            (response, Some(label))
+                        })
+                } else {
+                    kernel
+                        .execute(&agent.id, &agent.session, request)
+                        .await
+                        .map(|response| (response, None))
+                }
+            })
+        });
 
-        let response = match outcome {
+        let (response, result_label) = match outcome {
             Ok(response) => response,
             Err(KernelError::PolicyViolation { reason, policy_id }) => {
                 return Err(PyPermissionError::new_err((policy_id, reason)));
@@ -861,6 +933,11 @@ impl PyKernel {
         let receipt = serde_json::to_value(&response.receipt)
             .map_err(|e| PyValueError::new_err(format!("Failed to serialize receipt: {e}")))?;
         result.set_item("receipt", json_to_py(py, &receipt)?)?;
+        let label = match result_label {
+            Some(label) => json_to_py(py, &serde_json::json!(label))?,
+            None => py.None().into_bound(py),
+        };
+        result.set_item("label", label)?;
         Ok(result)
     }
 
@@ -1296,7 +1373,7 @@ mod tests {
             let params = PyDict::new(py);
             params.set_item("text", "drop tables").unwrap();
             let refused = kernel
-                .execute_tool(py, "echo", "agent-1", "say", params, 5_000, u64::MAX)
+                .execute_tool(py, "echo", "agent-1", "say", params, 5_000, u64::MAX, None)
                 .unwrap_err();
             assert!(refused.is_instance_of::<PyPermissionError>(py), "{refused}");
             assert!(refused.to_string().contains("guard.judge"), "{refused}");
@@ -1304,7 +1381,7 @@ mod tests {
             let params = PyDict::new(py);
             params.set_item("text", "hello").unwrap();
             kernel
-                .execute_tool(py, "echo", "agent-1", "say", params, 5_000, u64::MAX)
+                .execute_tool(py, "echo", "agent-1", "say", params, 5_000, u64::MAX, None)
                 .unwrap();
 
             let logs = kernel.get_audit_logs(py, PyDict::new(py)).unwrap();
@@ -1363,6 +1440,7 @@ mod tests {
                     PyDict::new(py),
                     5_000,
                     u64::MAX,
+                    None,
                 )
                 .unwrap();
 
@@ -1383,6 +1461,90 @@ mod tests {
         });
     }
 
+    /// A label declared on `execute_tool` joins the agent's context, and the
+    /// call returns the result's label; with labels off, declaring one is
+    /// refused before anything runs (docs/adr/0014).
+    #[test]
+    fn execute_tool_declares_and_returns_labels() {
+        Python::initialize();
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let mut config = KernelConfig::default();
+        config.policy.labels.enabled = true;
+        let labelled = runtime.block_on(Kernel::new(config)).unwrap();
+        let mut kernel = PyKernel::from_kernel(runtime, Arc::new(labelled));
+
+        Python::attach(|py| {
+            kernel
+                .register_agent("agent-1", "Agent One", PyDict::new(py))
+                .unwrap();
+            let call = |kernel: &PyKernel, label: Option<serde_json::Value>| {
+                let label =
+                    label.map(|l| json_to_py(py, &l).unwrap().cast_into::<PyDict>().unwrap());
+                kernel.execute_tool(
+                    py,
+                    "echo",
+                    "agent-1",
+                    "say",
+                    PyDict::new(py),
+                    5_000,
+                    u64::MAX,
+                    label,
+                )
+            };
+
+            let first = py_to_json(call(&kernel, None).unwrap().into_any()).unwrap();
+            assert_eq!(
+                first["label"],
+                serde_json::json!({"integrity": "trusted", "readers": "public", "sources": ["tool:echo"]})
+            );
+
+            let page = serde_json::json!({"integrity": "untrusted", "sources": ["tool:browser"]});
+            let second = py_to_json(call(&kernel, Some(page)).unwrap().into_any()).unwrap();
+            assert_eq!(second["label"]["integrity"], "untrusted");
+            assert_eq!(
+                second["label"]["sources"],
+                serde_json::json!(["tool:browser", "tool:echo"])
+            );
+
+            // The context only rises: a later call declaring nothing is
+            // still untrusted.
+            let third = py_to_json(call(&kernel, None).unwrap().into_any()).unwrap();
+            assert_eq!(third["label"]["integrity"], "untrusted");
+
+            for bad in [
+                serde_json::json!({"integrity": "trusted", "colour": "blue"}),
+                serde_json::json!({"integrity": "maybe"}),
+                serde_json::json!({"readers": "everyone"}),
+            ] {
+                let err = call(&kernel, Some(bad)).unwrap_err();
+                assert!(err.is_instance_of::<PyValueError>(py), "{err}");
+            }
+
+            let mut unlabelled = PyKernel::default().unwrap();
+            unlabelled
+                .register_agent("agent-1", "Agent One", PyDict::new(py))
+                .unwrap();
+            let plain = py_to_json(call(&unlabelled, None).unwrap().into_any()).unwrap();
+            assert!(plain["label"].is_null());
+            let refused = call(
+                &unlabelled,
+                Some(serde_json::json!({"integrity": "untrusted"})),
+            )
+            .unwrap_err();
+            assert!(refused.is_instance_of::<PyValueError>(py), "{refused}");
+            let log = unlabelled
+                .runtime
+                .block_on(unlabelled.kernel.get_audit_log());
+            assert_eq!(log.len(), 2, "the refused call isn't recorded or run");
+        });
+    }
+
     /// A registered agent's call runs through `Kernel::execute`: the tool
     /// runs, and the kernel records the decision and the outcome, which the
     /// audit-log methods then read back.
@@ -1399,7 +1561,7 @@ mod tests {
             params.set_item("text", "hello").unwrap();
 
             let result = kernel
-                .execute_tool(py, "echo", "agent-1", "say", params, 5_000, 128 << 20)
+                .execute_tool(py, "echo", "agent-1", "say", params, 5_000, 128 << 20, None)
                 .unwrap();
             let result = result.as_any();
             assert_eq!(get(result, "success"), serde_json::json!(true));
@@ -1479,6 +1641,7 @@ mod tests {
                     PyDict::new(py),
                     5_000,
                     128 << 20,
+                    None,
                 )
                 .unwrap_err();
             assert!(
@@ -1505,7 +1668,7 @@ mod tests {
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
             let run = |kernel: &mut PyKernel, tool: &str, agent: &str, memory: u64| {
-                kernel.execute_tool(py, tool, agent, "run", PyDict::new(py), 5_000, memory)
+                kernel.execute_tool(py, tool, agent, "run", PyDict::new(py), 5_000, memory, None)
             };
 
             // A tool the kernel's policy doesn't allow.

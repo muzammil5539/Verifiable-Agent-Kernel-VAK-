@@ -93,6 +93,13 @@ def _kernel_settings(config: KernelConfig) -> dict[str, Any]:
     }
     if config.audit.log_path:
         settings["audit_log_path"] = str(config.audit.log_path)
+    labels = policy.labels
+    if labels.enabled or labels.sources or labels.external:
+        settings["labels"] = {
+            "enabled": labels.enabled,
+            "sources": dict(labels.sources),
+            "external": list(labels.external),
+        }
     return settings
 
 
@@ -390,6 +397,7 @@ class VakKernel:
         *,
         timeout_ms: int = 5000,
         memory_limit_bytes: int | None = None,
+        label: dict[str, Any] | None = None,
     ) -> ToolResponse:
         """
         Execute a tool action on behalf of an agent, through the kernel.
@@ -408,16 +416,27 @@ class VakKernel:
                 when it is tighter than the kernel's. A built-in tool or a
                 Python function can't be held to one, so a tighter limit on
                 one of those is refused and nothing runs.
+            label: With labels on (``PolicyConfig.labels``), the label of
+                data in ``parameters`` that the kernel never returned, such
+                as a page the agent fetched itself: a dict with any of
+                ``integrity`` (``"trusted"`` or ``"untrusted"``),
+                ``readers`` (``"public"`` or a list of readers) and
+                ``sources`` (such as ``"tool:browser"``). It joins the
+                agent's label, which only rises. Results the kernel
+                returned are already in that label, so there's no need to
+                declare them.
 
         Returns:
             The tool execution response. A tool that ran and failed has
-            ``success`` False.
+            ``success`` False. With labels on, its ``label`` is the
+            result's label, in the same shape; with labels off it is None.
 
         Raises:
             AgentNotFoundError: If the agent is not registered.
             PolicyViolationError: If the kernel's policy refuses the call.
             ToolExecutionError: If the kernel refuses it for another reason,
-                or there is no kernel to run it. Nothing ran.
+                ``label`` isn't a label, a label is declared with labels
+                off, or there is no kernel to run it. Nothing ran.
         """
         self._ensure_initialized()
         if agent_id not in self._registered_agents:
@@ -430,6 +449,7 @@ class VakKernel:
         try:
             result = self._native_kernel.execute_tool(
                 tool_id, agent_id, action, parameters or {}, timeout_ms, memory_limit,
+                label,
             )
         except PermissionError as e:
             # The kernel's policy refused it: args are (policy_id, reason).
@@ -453,6 +473,7 @@ class VakKernel:
             memory_used_bytes=int(result.get("memory_used_bytes", 0)),
             audit_trail=list(result.get("audit_trail", [])),
             receipt=result.get("receipt"),
+            label=result.get("label"),
         )
 
     def execute_tool_request(self, request: ToolRequest) -> ToolResponse:
@@ -464,6 +485,7 @@ class VakKernel:
             parameters=request.parameters,
             timeout_ms=request.timeout_ms,
             memory_limit_bytes=request.memory_limit_bytes,
+            label=request.label,
         )
 
     def list_tools(self) -> list[str]:
