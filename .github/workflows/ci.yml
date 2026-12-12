@@ -122,6 +122,55 @@ jobs:
           cargo build --no-default-features
           cargo test --no-default-features --verbose
 
+  # The S3 archive backends against a real S3-compatible server (finding
+  # K12). MinIO no longer publishes images, so this runs RustFS, pinned.
+  # Test keys only; they guard nothing.
+  s3-compat:
+    name: S3-compatible server (RustFS)
+    runs-on: ubuntu-latest
+    services:
+      rustfs:
+        image: rustfs/rustfs:1.0.7
+        ports:
+          - 9000:9000
+        env:
+          RUSTFS_VOLUMES: /data
+          RUSTFS_ADDRESS: 0.0.0.0:9000
+          RUSTFS_ACCESS_KEY: vak-ci-access
+          RUSTFS_SECRET_KEY: vak-ci-secret-key
+    env:
+      VAK_S3_TEST_ENDPOINT: http://127.0.0.1:9000
+      VAK_S3_TEST_ACCESS_KEY: vak-ci-access
+      VAK_S3_TEST_SECRET_KEY: vak-ci-secret-key
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-s3-${{ hashFiles('**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-s3-
+
+      - name: Wait for the server
+        run: |
+          for _ in $(seq 60); do
+            curl -s -o /dev/null http://127.0.0.1:9000/ && exit 0
+            sleep 2
+          done
+          echo "the S3 server didn't start"; exit 1
+
+      - name: Store, list, read back and compare regions
+        run: cargo test --lib audit::multi_region::tests::test_against_an_s3_compatible_server -- --ignored --exact
+
   # The Docker image builds, and the binary in it answers. Main only: it is
   # a full release build.
   docker:

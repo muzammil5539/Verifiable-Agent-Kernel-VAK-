@@ -358,6 +358,26 @@ pub(crate) async fn put_object(
     .map(drop)
 }
 
+/// Creates `target`'s bucket, for tests against a real server.
+#[cfg(test)]
+pub(crate) async fn create_bucket(
+    client: &reqwest::Client,
+    credentials: &Credentials,
+    target: &ObjectTarget<'_>,
+) -> Result<(), AuditError> {
+    send_signed(
+        client,
+        credentials,
+        reqwest::Method::PUT,
+        target.bucket_url()?,
+        target.region,
+        Vec::new(),
+        &[],
+    )
+    .await
+    .map(drop)
+}
+
 /// The response body, refused if it is longer than `limit` bytes.
 async fn capped_body(
     mut response: reqwest::Response,

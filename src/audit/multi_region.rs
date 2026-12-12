@@ -1690,4 +1690,83 @@ mod tests {
         assert!(!is_audit_object("logs/audit_1/other.jsonl"));
         assert!(gunzip(b"plain").is_err());
     }
+
+    /// Against a real S3-compatible server: CI's `s3-compat` job runs
+    /// RustFS and sets `VAK_S3_TEST_ENDPOINT`, `VAK_S3_TEST_ACCESS_KEY` and
+    /// `VAK_S3_TEST_SECRET_KEY`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs an S3-compatible server; CI's s3-compat job runs one"]
+    async fn test_against_an_s3_compatible_server() {
+        let var = |name: &str| {
+            std::env::var(name).unwrap_or_else(|_| panic!("{name} names the server to test"))
+        };
+        let (endpoint, id, secret) = (
+            var("VAK_S3_TEST_ENDPOINT"),
+            var("VAK_S3_TEST_ACCESS_KEY"),
+            var("VAK_S3_TEST_SECRET_KEY"),
+        );
+        let run = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let (primary_bucket, replica_bucket) =
+            (format!("vak-primary-{run}"), format!("vak-replica-{run}"));
+        let client = reqwest::Client::new();
+        let credentials = Credentials::resolve(Some(&id), Some(&secret), None).unwrap();
+        for (bucket, region) in [
+            (&primary_bucket, "us-east-1"),
+            (&replica_bucket, "eu-west-1"),
+        ] {
+            let target = ObjectTarget {
+                endpoint: Some(&endpoint),
+                bucket,
+                region,
+                key: "",
+            };
+            sigv4::create_bucket(&client, &credentials, &target)
+                .await
+                .unwrap();
+        }
+
+        let region = |name: &str, bucket: &str| {
+            RegionConfig::new(name, bucket)
+                .with_endpoint(&endpoint)
+                .with_credentials(&id, &secret)
+        };
+        let mut config = MultiRegionConfig::new()
+            .with_replication_mode(ReplicationMode::ActiveActive)
+            .with_batch_size(1000);
+        config.primary = Some(region("us-east-1", &primary_bucket));
+        config.replicas = vec![region("eu-west-1", &replica_bucket)];
+        let mut backend = MultiRegionS3Backend::new(config).await.unwrap();
+        for i in 0..3 {
+            backend.append(&create_test_entry(i, "agent")).unwrap();
+        }
+        let keys = backend.flush_async().await.unwrap();
+        assert_eq!(keys.len(), 2, "{keys:?}");
+        for i in 3..6 {
+            backend.append(&create_test_entry(i, "agent")).unwrap();
+        }
+        backend.flush_async().await.unwrap();
+
+        let report = backend.consistency_report().await.unwrap();
+        assert!(report.is_consistent(), "{report:?}");
+        assert_eq!(report.entries["us-east-1"], 6);
+        assert_eq!(report.entries["eu-west-1"], 6);
+        assert!(backend.check_consistency().await.unwrap());
+
+        // One object, read straight back, holds the entries as written.
+        let target = ObjectTarget {
+            endpoint: Some(&endpoint),
+            bucket: &primary_bucket,
+            region: "us-east-1",
+            key: &keys[0],
+        };
+        let body = sigv4::get_object(&client, &credentials, &target, 1 << 20)
+            .await
+            .unwrap();
+        let text = String::from_utf8(gunzip(&body).unwrap()).unwrap();
+        assert_eq!(text.lines().count(), 3);
+        assert!(text.contains("hash_2"));
+    }
 }
