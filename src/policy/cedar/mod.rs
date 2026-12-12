@@ -27,13 +27,13 @@
 //! With the `cedar-analysis` feature, [`analysis`] proves properties of a
 //! whole policy set with SymCC (docs/adr/0009).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use cedar_policy::{
-    AuthorizationError, Authorizer, Context, Decision, Entities, EntityUid, PolicyId, PolicySet,
-    Request, Schema, ValidationMode, Validator,
+    AuthorizationError, Authorizer, Context, Decision, Effect, Entities, EntityUid, PolicyId,
+    PolicySet, Request, Schema, ValidationMode, Validator,
 };
 use serde_json::{json, Value};
 use thiserror::Error;
@@ -113,6 +113,18 @@ pub enum CedarPolicyError {
     /// The policies don't validate against the schema.
     #[error("Cedar policies don't validate against the schema: {}", .0.join("; "))]
     Invalid(Vec<String>),
+
+    /// A `@memory_limit_bytes` annotation isn't a whole number of bytes, or
+    /// is on a `forbid` policy, which never lets a call run.
+    #[error("{origin}: policy {id}: {message}")]
+    MemoryLimit {
+        /// Where the policy came from.
+        origin: String,
+        /// Its id.
+        id: String,
+        /// What is wrong with the annotation.
+        message: String,
+    },
 }
 
 /// What the kernel knows about one tool call, in the terms of the schema.
@@ -152,6 +164,9 @@ pub enum CedarDecision {
     Allow {
         /// The permitting policies.
         policies: Vec<String>,
+        /// The smallest `@memory_limit_bytes` among the permitting
+        /// policies, if any of them sets one.
+        memory_limit_bytes: Option<u64>,
     },
     /// At least one policy forbids the call.
     Forbid {
@@ -190,6 +205,9 @@ pub struct CedarPolicySet {
     tool_actions: BTreeSet<String>,
     /// Policy ids, for reporting.
     ids: BTreeSet<String>,
+    /// The memory limit each `permit` policy with a `@memory_limit_bytes`
+    /// annotation sets, by policy id.
+    memory_limits: BTreeMap<String, u64>,
     /// The schema declares `context.labels` and `Tool.external`, so every
     /// call must carry them (docs/adr/0016).
     labelled: bool,
@@ -239,6 +257,7 @@ impl CedarPolicySet {
 
         let mut policies = PolicySet::new();
         let mut ids = BTreeSet::new();
+        let mut memory_limits = BTreeMap::new();
         for (origin, text) in sources {
             let parsed = PolicySet::from_str(text).map_err(|e| CedarPolicyError::Parse {
                 origin: origin.clone(),
@@ -261,6 +280,24 @@ impl CedarPolicySet {
                     .map_or_else(|| format!("{origin}/{}", policy.id()), str::to_string);
                 if !ids.insert(id.clone()) {
                     return Err(CedarPolicyError::DuplicateId(id));
+                }
+                if let Some(value) = policy.annotation("memory_limit_bytes") {
+                    let refuse = |message: String| CedarPolicyError::MemoryLimit {
+                        origin: origin.clone(),
+                        id: id.clone(),
+                        message,
+                    };
+                    if policy.effect() != Effect::Permit {
+                        return Err(refuse(
+                            "only a permit policy takes @memory_limit_bytes".to_string(),
+                        ));
+                    }
+                    let bytes = value.trim().parse::<u64>().map_err(|_| {
+                        refuse(format!(
+                            "@memory_limit_bytes(\"{value}\") is not a whole number of bytes"
+                        ))
+                    })?;
+                    memory_limits.insert(id.clone(), bytes);
                 }
                 policies
                     .add(policy.new_id(PolicyId::new(&id)))
@@ -307,6 +344,7 @@ impl CedarPolicySet {
             policies,
             tool_actions,
             ids,
+            memory_limits,
             labelled: false,
         };
         set.labelled = set.check_contract(schema_source)?;
@@ -372,7 +410,13 @@ impl CedarPolicySet {
         let mut policies: Vec<String> = diagnostics.reason().map(ToString::to_string).collect();
         policies.sort();
         match (response.decision(), policies.is_empty()) {
-            (Decision::Allow, _) => CedarDecision::Allow { policies },
+            (Decision::Allow, _) => CedarDecision::Allow {
+                memory_limit_bytes: policies
+                    .iter()
+                    .filter_map(|id| self.memory_limits.get(id).copied())
+                    .min(),
+                policies,
+            },
             (Decision::Deny, false) => CedarDecision::Forbid { policies },
             (Decision::Deny, true) => CedarDecision::NotPermitted,
         }
@@ -957,7 +1001,8 @@ mod tests {
         assert_eq!(
             Call::to("echo").decide(&policies),
             CedarDecision::Allow {
-                policies: vec!["permit-safe-tools".to_string()]
+                policies: vec!["permit-safe-tools".to_string()],
+                memory_limit_bytes: None,
             }
         );
         assert_eq!(
