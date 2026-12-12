@@ -152,10 +152,10 @@ VAK Kernel (src/)
 
 ## Pull Request Process
 
-1. Ensure CI passes (build, test, clippy, fmt).
+1. Ensure CI passes. `main` is protected: a pull request merges only once the Rust builds (stable and 1.97), the Python 3.12 tests, Clippy, cargo-audit and cargo-deny pass, and only when the branch is up to date with `main`. Nobody can force-push to `main` or delete it.
 2. Update documentation if your change affects public APIs.
 3. Update `TODO.md` if your change resolves a tracked task.
-4. PRs require at least 1 approval before merging.
+4. A maintainer reviews the pull request before merging it.
 5. Squash or rebase commits for a clean history.
 
 ## Conduct
