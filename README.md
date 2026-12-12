@@ -136,7 +136,7 @@ VAK is young. What ships in 0.4.0:
 | Audit log: memory, JSONL and SQLite, receipts, inclusion and consistency proofs | Stable |
 | WASM sandbox: Wasmtime 51, fuel and epoch limits, Ed25519-signed skills | Stable |
 | `vak` command, MCP server, Python SDK | Stable, all through `Kernel::execute` |
-| Guards: constitution, Datalog safety rules, prompt injection | Opt-in; they deny or abstain, never pass |
+| Guards: constitution, Datalog safety rules, prompt injection | Opt-in; they deny or abstain, and the Datalog guard passes calls a permit covers |
 | Information-flow labels | Opt-in |
 | PRM scoring, tree search, Z3 gateway | Heuristic or standalone: signals, not guarantees |
 | Zero-knowledge proofs | Experimental, behind `experimental-zk`. Not a sound proof system |

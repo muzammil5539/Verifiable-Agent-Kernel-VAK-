@@ -87,7 +87,7 @@ pub use prm::{
 
 // Re-export Datalog safety engine types (NSR-001, NSR-002)
 pub use datalog::{
-    DatalogError, DatalogGuard, DatalogResult, Fact, SafetyConfig, SafetyEngine,
+    DatalogError, DatalogGuard, DatalogResult, Fact, PermitScope, SafetyConfig, SafetyEngine,
     SafetyEngineBuilder, SafetyRule, SafetyStats, SafetyVerdict, Violation,
 };
 

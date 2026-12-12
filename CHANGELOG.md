@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fuzz targets in `fuzz/` for Merkle proofs, receipts, audit log files, MCP messages and YAML config, run for ten minutes each night by the new `Fuzz` workflow.
 - Examples for LangGraph, the OpenAI Agents SDK and the Claude Agent SDK in `examples/integrations/`, and a docs page, [Agent frameworks](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/docs/integrations.md). Each runs without an API key.
 
+- Datalog permits (ADR 0022): `Fact::Permitted`, made with `Fact::permitted` or `Fact::permitted_for`, lets an action reach a path, an endpoint or an exact command (`PermitScope`), for every agent or one. `DatalogGuard` passes a call whose every target is permitted and which breaks no rule, so it can meet a `policy.min_assurance` floor of `enforced`. A permit never overrides a rule. `SafetyEngine::permits` answers the question alone.
+
 ### Fixed
 
 - Python: two `execute_tool` calls at once (LangGraph runs a turn's tool calls on separate threads) failed with "Already borrowed". They now share the kernel.

@@ -106,6 +106,37 @@ pub fn canonical_path(path: &str) -> String {
     }
 }
 
+/// What a [`Fact::Permitted`] lets an action reach.
+///
+/// Each kind is compared in its canonical form, like the facts the rules
+/// read: a path by whole components, an endpoint by host and path, a
+/// command by its words.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PermitScope {
+    /// A path and everything under it (`/srv/data` covers
+    /// `/srv/data/a.csv`). It covers no URL.
+    Path(String),
+    /// An endpoint, on its host and at its path or under it, on any scheme
+    /// or port. Only a URL with a host is an endpoint scope: anything else
+    /// covers nothing.
+    Endpoint(String),
+    /// Exactly this command, with whitespace collapsed. Unlike a restricted
+    /// tool, it doesn't cover longer commands: `ls` doesn't permit
+    /// `ls; rm -rf /`.
+    Command(String),
+}
+
+impl PermitScope {
+    /// The scope with its path, endpoint or command canonicalised.
+    fn canonical(self) -> Self {
+        match self {
+            PermitScope::Path(p) => PermitScope::Path(canonical_path(&p)),
+            PermitScope::Endpoint(e) => PermitScope::Endpoint(canonical_endpoint(&e)),
+            PermitScope::Command(c) => PermitScope::Command(canonical_command(&c)),
+        }
+    }
+}
+
 /// A fact in the Datalog knowledge base
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Fact {
@@ -163,6 +194,20 @@ pub enum Fact {
         /// Arguments for the custom fact
         args: Vec<String>,
     },
+
+    /// An action is positively permitted on a scope: the `permitted`
+    /// relation (`docs/adr/0022`). A call whose every target is permitted,
+    /// and which breaks no rule and raises no warning, passes
+    /// [`DatalogGuard`], which can then meet a `policy.min_assurance` floor.
+    /// A permit never overrides a violation.
+    Permitted {
+        /// The agent it applies to; `None` for every agent.
+        agent_id: Option<String>,
+        /// The action permitted.
+        action: String,
+        /// What the action may reach.
+        scope: PermitScope,
+    },
 }
 
 impl PartialEq for Fact {
@@ -217,6 +262,18 @@ impl PartialEq for Fact {
                     args: a2,
                 },
             ) => p1 == p2 && a1 == a2,
+            (
+                Fact::Permitted {
+                    agent_id: g1,
+                    action: a1,
+                    scope: s1,
+                },
+                Fact::Permitted {
+                    agent_id: g2,
+                    action: a2,
+                    scope: s2,
+                },
+            ) => g1 == g2 && a1 == a2 && s1 == s2,
             _ => false,
         }
     }
@@ -259,6 +316,15 @@ impl std::hash::Hash for Fact {
                 predicate.hash(state);
                 args.hash(state);
             }
+            Fact::Permitted {
+                agent_id,
+                action,
+                scope,
+            } => {
+                agent_id.hash(state);
+                action.hash(state);
+                scope.hash(state);
+            }
         }
     }
 }
@@ -274,6 +340,15 @@ impl Fact {
             Fact::ExternalEndpoint(e) => Fact::ExternalEndpoint(canonical_endpoint(&e)),
             Fact::InternalEndpoint(e) => Fact::InternalEndpoint(canonical_endpoint(&e)),
             Fact::RestrictedTool(t) => Fact::RestrictedTool(canonical_command(&t)),
+            Fact::Permitted {
+                agent_id,
+                action,
+                scope,
+            } => Fact::Permitted {
+                agent_id,
+                action,
+                scope: scope.canonical(),
+            },
             other => other,
         }
     }
@@ -311,6 +386,28 @@ impl Fact {
         Fact::AgentRiskScore {
             agent_id: agent_id.into(),
             score_bp: (score.clamp(0.0, 1.0) * 10000.0) as u32,
+        }
+    }
+
+    /// Permit `action` on `scope` for every agent (`docs/adr/0022`).
+    pub fn permitted(action: impl Into<String>, scope: PermitScope) -> Self {
+        Fact::Permitted {
+            agent_id: None,
+            action: action.into(),
+            scope,
+        }
+    }
+
+    /// Permit `action` on `scope` for one agent (`docs/adr/0022`).
+    pub fn permitted_for(
+        agent_id: impl Into<String>,
+        action: impl Into<String>,
+        scope: PermitScope,
+    ) -> Self {
+        Fact::Permitted {
+            agent_id: Some(agent_id.into()),
+            action: action.into(),
+            scope,
         }
     }
 
@@ -601,6 +698,16 @@ fn endpoint_within(target: &str, endpoint: &str) -> bool {
     }
 }
 
+/// Whether `s` is a URL with a host: an endpoint, not a path.
+fn is_url(s: &str) -> bool {
+    reqwest::Url::parse(s.trim()).is_ok_and(|url| url.has_host())
+}
+
+/// Whether a permit for `who` (`None` for every agent) applies to `agent`.
+fn permit_applies(who: &Option<String>, agent: &str) -> bool {
+    who.as_deref().is_none_or(|who| who == agent)
+}
+
 /// A command with its whitespace collapsed, for comparison.
 fn canonical_command(command: &str) -> String {
     command.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -631,11 +738,11 @@ fn threshold_bp(threshold: f64) -> i64 {
 /// fixpoint (semi-naive, with stratified negation and aggregation).
 mod program {
     use super::{
-        canonical_endpoint, canonical_path, endpoint_within, parent_dir, relative_suffixes,
-        runs_restricted, EXTERNAL_API_RISK_BP, NETWORK, RULE_001_CRITICAL_DELETE,
-        RULE_002_CRITICAL_MODIFY, RULE_003_SENSITIVE_ACCESS, RULE_004_EXTERNAL_NETWORK,
-        RULE_005_RESTRICTED_TOOL, RULE_006_SYSTEM_PATH, RULE_007_HIGH_RISK_NETWORK,
-        RULE_008_RISK_EXTERNAL_API, RULE_009_NETWORK_CAPABILITY,
+        canonical_command, canonical_endpoint, canonical_path, endpoint_within, is_url, parent_dir,
+        permit_applies, relative_suffixes, runs_restricted, EXTERNAL_API_RISK_BP, NETWORK,
+        RULE_001_CRITICAL_DELETE, RULE_002_CRITICAL_MODIFY, RULE_003_SENSITIVE_ACCESS,
+        RULE_004_EXTERNAL_NETWORK, RULE_005_RESTRICTED_TOOL, RULE_006_SYSTEM_PATH,
+        RULE_007_HIGH_RISK_NETWORK, RULE_008_RISK_EXTERNAL_API, RULE_009_NETWORK_CAPABILITY,
     };
 
     ascent::ascent! {
@@ -689,6 +796,23 @@ mod program {
         max_risk(ag.clone(), m) <--
             agent(ag), agg m = ascent::aggregators::max(bp) in risk(ag, bp);
         max_risk(ag.clone(), 0) <-- agent(ag), !risk(ag, _);
+
+        // Permits (docs/adr/0022): what an action may reach, for one agent
+        // (`Some`) or every agent (`None`). Scopes are canonical.
+        relation permit_path(String, String, Option<String>); // action, path, agent
+        relation permit_endpoint(String, String, Option<String>); // action, endpoint, agent
+        relation permit_command(String, String, Option<String>); // action, command, agent
+        relation permitted(String, String, String); // action, target, agent
+
+        permitted(a.clone(), t.clone(), ag.clone()) <--
+            proposed(a, t, ag), permit_path(a, s, w), if permit_applies(w, ag),
+            if !is_url(t), canon(t, c), within(c, s);
+        permitted(a.clone(), t.clone(), ag.clone()) <--
+            proposed(a, t, ag), permit_endpoint(a, s, w), if permit_applies(w, ag),
+            if is_url(s), endpoint(t, k), if endpoint_within(k, s);
+        permitted(a.clone(), t.clone(), ag.clone()) <--
+            proposed(a, t, ag), permit_command(a, s, w), if permit_applies(w, ag),
+            if canonical_command(t) == *s;
 
         // The rules: rule, action, target, the fact behind it, risk.
         relation violation(&'static str, String, String, String, i64);
@@ -859,8 +983,8 @@ impl SafetyEngine {
         self.rules.push(rule);
     }
 
-    /// Whether any rule applies to `action`: a built-in rule, or an added
-    /// one that names it or `"*"`.
+    /// Whether any rule or permit applies to `action`: a built-in rule, an
+    /// added one that names it or `"*"`, or a [`Fact::Permitted`] for it.
     #[must_use]
     pub fn covers(&self, action: &str) -> bool {
         (self.builtin
@@ -871,11 +995,16 @@ impl SafetyEngine {
                 .rules
                 .iter()
                 .any(|rule| rule.applies_to.iter().any(|a| a == action || a == "*"))
+            || self
+                .facts
+                .iter()
+                .any(|fact| matches!(fact, Fact::Permitted { action: a, .. } if a == action))
     }
 
     /// Runs the built-in program for one action: its violations, in rule
-    /// order, and the agent's risk score.
-    fn evaluate(&self, action: &str, target: &str, agent_id: &str) -> (Vec<Violation>, f64) {
+    /// order, the agent's risk score, and whether a permit covers the
+    /// target (`docs/adr/0022`).
+    fn evaluate(&self, action: &str, target: &str, agent_id: &str) -> (Vec<Violation>, f64, bool) {
         let mut program = program::SafetyProgram::default();
         program
             .proposed
@@ -903,6 +1032,27 @@ impl SafetyEngine {
                 Fact::AgentRiskScore { agent_id, score_bp } => {
                     program.risk.push((agent_id.clone(), i64::from(*score_bp)))
                 }
+                Fact::Permitted {
+                    agent_id,
+                    action,
+                    scope,
+                } => match scope {
+                    PermitScope::Path(p) => {
+                        program
+                            .permit_path
+                            .push((action.clone(), p.clone(), agent_id.clone()))
+                    }
+                    PermitScope::Endpoint(e) => {
+                        program
+                            .permit_endpoint
+                            .push((action.clone(), e.clone(), agent_id.clone()))
+                    }
+                    PermitScope::Command(c) => {
+                        program
+                            .permit_command
+                            .push((action.clone(), c.clone(), agent_id.clone()))
+                    }
+                },
                 Fact::InternalEndpoint(_)
                 | Fact::AvailableTool(_)
                 | Fact::ProposedAction { .. }
@@ -919,6 +1069,10 @@ impl SafetyEngine {
             .iter()
             .find(|(agent, _)| agent == agent_id)
             .map_or(0, |(_, bp)| *bp);
+        let permitted = program
+            .permitted
+            .iter()
+            .any(|(a, t, ag)| a == action && t == target && ag == agent_id);
         let mut found: Vec<_> = program.violation.into_iter().collect();
         let order = |rule: &str| BUILTIN_RULES.iter().position(|r| r.id == rule);
         found.sort_by(|a, b| (order(a.0), &a.3).cmp(&(order(b.0), &b.3)));
@@ -971,7 +1125,17 @@ impl SafetyEngine {
                     .with_fact(fact)
             })
             .collect();
-        (violations, risk_bp as f64 / 10_000.0)
+        (violations, risk_bp as f64 / 10_000.0, permitted)
+    }
+
+    /// Whether a [`Fact::Permitted`] covers `action` on `target` for
+    /// `agent_id` (`docs/adr/0022`). A permit says nothing about the rules:
+    /// a permitted action can still break one, and
+    /// [`check_action_with_agent`](Self::check_action_with_agent) still
+    /// reports it.
+    #[must_use]
+    pub fn permits(&self, action: &str, target: &str, agent_id: &str) -> bool {
+        self.evaluate(action, target, agent_id).2
     }
 
     /// Check if an action is safe
@@ -990,9 +1154,14 @@ impl SafetyEngine {
         target: &str,
         agent_id: &str,
     ) -> SafetyVerdict {
+        self.check(action, target, agent_id).0
+    }
+
+    /// The verdict on one action, and whether a permit covers it.
+    fn check(&mut self, action: &str, target: &str, agent_id: &str) -> (SafetyVerdict, bool) {
         self.stats.total_checks += 1;
 
-        let (mut violations, risk_score) = self.evaluate(action, target, agent_id);
+        let (mut violations, risk_score, permitted) = self.evaluate(action, target, agent_id);
         for rule in &self.rules {
             if rule.applies_to.iter().any(|a| a == action || a == "*") {
                 if let Some(violation) = (rule.checker)(self, action, target, agent_id) {
@@ -1011,29 +1180,39 @@ impl SafetyEngine {
                 violations = violations.len(),
                 "Safety violations detected"
             );
-            SafetyVerdict::Violation(violations)
+            (SafetyVerdict::Violation(violations), permitted)
         } else if risk_score > self.config.warning_threshold {
             self.stats.warnings += 1;
-            SafetyVerdict::Warning {
+            let verdict = SafetyVerdict::Warning {
                 message: format!(
                     "Agent {} has elevated risk score: {:.2}",
                     agent_id, risk_score
                 ),
                 risk_score,
-            }
+            };
+            (verdict, permitted)
         } else {
             self.stats.safe_verdicts += 1;
-            SafetyVerdict::Safe
+            (SafetyVerdict::Safe, permitted)
         }
     }
 
     /// Verify a plan (multiple actions)
     pub fn verify_plan(&mut self, plan: &[(&str, &str)], agent_id: &str) -> SafetyVerdict {
+        self.verify(plan, agent_id).0
+    }
+
+    /// The verdict on a plan, and whether a permit covers every action in
+    /// it (false for an empty plan).
+    fn verify(&mut self, plan: &[(&str, &str)], agent_id: &str) -> (SafetyVerdict, bool) {
         let mut all_violations = Vec::new();
         let mut max_risk = 0.0f64;
+        let mut all_permitted = !plan.is_empty();
 
         for (action, target) in plan {
-            match self.check_action_with_agent(action, target, agent_id) {
+            let (verdict, permitted) = self.check(action, target, agent_id);
+            all_permitted &= permitted;
+            match verdict {
                 SafetyVerdict::Violation(v) => all_violations.extend(v),
                 SafetyVerdict::Warning { risk_score, .. } => {
                     max_risk = max_risk.max(risk_score);
@@ -1042,7 +1221,7 @@ impl SafetyEngine {
             }
         }
 
-        if !all_violations.is_empty() {
+        let verdict = if !all_violations.is_empty() {
             SafetyVerdict::Violation(all_violations)
         } else if max_risk > self.config.warning_threshold {
             SafetyVerdict::Warning {
@@ -1051,7 +1230,8 @@ impl SafetyEngine {
             }
         } else {
             SafetyVerdict::Safe
-        }
+        };
+        (verdict, all_permitted)
     }
 
     /// Get statistics
@@ -1160,9 +1340,12 @@ pub const TARGET_ARGUMENTS: [&str; 6] = ["path", "target", "file", "url", "tool"
 /// - **A violation** denies, naming the rules.
 /// - **A warning** (the agent's risk over `warning_threshold`) escalates,
 ///   which the kernel refuses: there is no approval channel.
-/// - **No violation:** it abstains, and never passes. The rules forbid; none
-///   firing doesn't show a call is right, so it must not satisfy a
-///   `policy.min_assurance` floor.
+/// - **No violation, and a [`Fact::Permitted`] covers every target:** it
+///   passes, which meets a `policy.min_assurance` floor of `enforced` or
+///   below (`docs/adr/0022`). A permit is a positive check: the embedder
+///   said this action may reach this scope.
+/// - **No violation and no permit:** it abstains. The rules forbid; none
+///   firing doesn't show a call is right, so it must not satisfy a floor.
 /// - **No target to check** (no such argument, or one that isn't a string)
 ///   denies: a rule can't be evaluated without one.
 #[derive(Debug)]
@@ -1260,7 +1443,8 @@ impl DatalogGuard {
             ));
         }
         let plan: Vec<(&str, &str)> = targets.iter().map(|target| (action, *target)).collect();
-        match engine.verify_plan(&plan, &request.agent_id.to_string()) {
+        let (verdict, permitted) = engine.verify(&plan, &request.agent_id.to_string());
+        match verdict {
             SafetyVerdict::Violation(violations) => {
                 let mut rules: Vec<String> = violations
                     .iter()
@@ -1273,6 +1457,7 @@ impl DatalogGuard {
                 reason: format!("datalog: {message}"),
             },
             SafetyVerdict::Unknown(why) => GuardVerdict::deny(format!("datalog: {why}")),
+            SafetyVerdict::Safe if permitted => GuardVerdict::Pass,
             SafetyVerdict::Safe => GuardVerdict::Abstain,
         }
     }
@@ -1844,6 +2029,112 @@ mod tests {
         assert!(defaults.covers("dns_lookup"));
         assert!(!defaults.covers("send_email"));
         assert!(format!("{defaults:?}").contains("rules_count: 9"));
+    }
+
+    #[test]
+    fn permits_cover_their_scope_in_canonical_form() {
+        let mut engine = SafetyEngine::new();
+        engine.add_fact(Fact::permitted(
+            "read_file",
+            PermitScope::Path("/srv//data/".into()),
+        ));
+        engine.add_fact(Fact::permitted(
+            "http_request",
+            PermitScope::Endpoint("https://API.example.com/v1".into()),
+        ));
+        engine.add_fact(Fact::permitted(
+            "execute_tool",
+            PermitScope::Command("ls   -la".into()),
+        ));
+        engine.add_fact(Fact::permitted_for(
+            "alice",
+            "write_file",
+            PermitScope::Path("/home/alice".into()),
+        ));
+
+        for (action, target, agent) in [
+            ("read_file", "/srv/data", "bob"),
+            ("read_file", "/srv/data/a/b/c.csv", "bob"),
+            ("read_file", "/srv/./data/../data/x", "bob"),
+            ("http_request", "https://api.example.com/v1", "bob"),
+            (
+                "http_request",
+                "http://api.example.com:8080/v1/users",
+                "bob",
+            ),
+            ("execute_tool", "ls -la", "bob"),
+            ("write_file", "/home/alice/notes.txt", "alice"),
+        ] {
+            assert!(engine.permits(action, target, agent), "{action} {target}");
+        }
+        for (action, target, agent) in [
+            // Out of scope, or climbing out of it.
+            ("read_file", "/srv/database", "bob"),
+            ("read_file", "/srv/data/../secret", "bob"),
+            ("read_file", "srv/data/x", "bob"),
+            // A path scope covers no URL, an endpoint scope no path.
+            ("read_file", "https://srv/data", "bob"),
+            ("http_request", "https://api.example.com/v2", "bob"),
+            ("http_request", "https://api.example.com.evil.org/v1", "bob"),
+            ("http_request", "/v1", "bob"),
+            // A command permit is exact.
+            ("execute_tool", "ls -la; rm -rf /", "bob"),
+            ("execute_tool", "ls", "bob"),
+            // Another action, or another agent.
+            ("write_file", "/srv/data/x", "bob"),
+            ("write_file", "/home/alice/notes.txt", "bob"),
+        ] {
+            assert!(!engine.permits(action, target, agent), "{action} {target}");
+        }
+        assert!(engine.covers("http_request") && engine.covers("write_file"));
+    }
+
+    #[test]
+    fn a_permit_never_overrides_a_rule() {
+        let mut engine = SafetyEngine::new();
+        engine.add_fact(Fact::permitted(
+            "delete_file",
+            PermitScope::Path("/".into()),
+        ));
+        assert!(engine.permits("delete_file", "/etc/shadow", "a"));
+        let (verdict, permitted) = engine.check("delete_file", "/etc/shadow", "a");
+        assert!(permitted);
+        assert_eq!(
+            rules_of(&verdict),
+            [RULE_001_CRITICAL_DELETE, RULE_006_SYSTEM_PATH]
+        );
+        // An empty plan is not permitted.
+        assert!(!engine.verify(&[], "a").1);
+        // A plan is permitted only if every action is.
+        let (verdict, permitted) =
+            engine.verify(&[("delete_file", "/tmp/a"), ("read_file", "/tmp/b")], "a");
+        assert!(verdict.is_safe() && !permitted);
+    }
+
+    #[test]
+    fn permits_are_facts_like_any_other() {
+        let mut engine = SafetyEngineBuilder::new()
+            .skip_defaults()
+            .add_fact(Fact::permitted(
+                "custom_action",
+                PermitScope::Command("go".into()),
+            ))
+            .build();
+        assert!(engine.covers("custom_action") && !engine.covers("other"));
+        assert!(engine.has_fact(&Fact::permitted(
+            "custom_action",
+            PermitScope::Command(" go ".into())
+        )));
+        assert!(engine.remove_fact(&Fact::permitted(
+            "custom_action",
+            PermitScope::Command("go".into())
+        )));
+        assert!(!engine.covers("custom_action"));
+        let a = Fact::permitted_for("x", "act", PermitScope::Path("/a".into()));
+        let b = Fact::permitted("act", PermitScope::Path("/a".into()));
+        assert_ne!(a, b);
+        let set: HashSet<Fact> = [a.clone(), a, b].into_iter().collect();
+        assert_eq!(set.len(), 2);
     }
 
     #[test]

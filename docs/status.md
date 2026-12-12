@@ -41,7 +41,7 @@ each problem with file and line evidence.
 | Signed skills | Stable | Ed25519 over the module digest and manifest, checked against `security.trusted_skill_keys`. [ADR 0005](adr/0005-signed-skills-pinned-to-their-module.md) |
 | Guard stage and `policy.min_assurance` | Stable | Guards can only narrow what policy allowed. [ADR 0013](adr/0013-guards-narrow-allowed-calls-and-policy-can-require-their-assurance.md) |
 | Constitution guard | Opt-in | `policy.constitution: true`. A small fixed rule set; it denies or abstains, never passes. [ADR 0018](adr/0018-the-constitution-runs-as-an-enforced-guard-that-only-denies.md) |
-| Datalog safety rules (Ascent) | Opt-in | Feature `reasoner`, `policy.datalog: true`. Denies or abstains, never passes. [ADR 0020](adr/0020-datalog-safety-rules-run-on-ascent-as-an-enforced-guard.md) |
+| Datalog safety rules (Ascent) | Opt-in | Feature `reasoner`, `policy.datalog: true`. Denies or abstains; passes a call whose targets a permit covers, which meets an `enforced` floor. Permits are added in Rust. [ADR 0020](adr/0020-datalog-safety-rules-run-on-ascent-as-an-enforced-guard.md), [ADR 0022](adr/0022-the-datalog-guard-passes-what-a-permit-covers.md) |
 | Prompt-injection guard | Opt-in, heuristic | Feature `reasoner`, `policy.prompt_injection`. Regex patterns; denies or escalates, never passes. [ADR 0019](adr/0019-the-prompt-injection-detector-is-a-heuristic-guard-that-never-passes.md) |
 | Information-flow labels | Opt-in | `policy.labels.enabled`. Per-agent labels that only rise; YAML and Cedar policies can read them. [ADR 0014](adr/0014-information-flow-labels-per-agent-that-only-rise.md) |
 
@@ -75,10 +75,8 @@ each problem with file and line evidence.
 
 The next work, in rough priority order. Each item is open in `TODO.md`.
 
-1. **Guards that can pass.** The three built-in guards deny or abstain, so a
-   `policy.min_assurance` floor still needs a guard you write yourself. Next:
-   Datalog rules over a whole plan's actions (read a secret, then call out),
-   and a `permitted` relation so the Datalog guard can pass a call.
+1. **Datalog rules over a whole plan's actions** (read a secret, then call
+   out). The Datalog guard can already pass calls a permit covers.
 2. **Information-flow labels, the rest of the design.** Labels in the Python
    binding (declare a label, read the result's), value handles so arguments
    can carry their own labels, an AgentDojo benchmark harness, and freeing an

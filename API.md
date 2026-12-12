@@ -237,7 +237,9 @@ policy:
     block_threshold: 0.8
 ```
 
-None of them passes, so none meets a `min_assurance` floor. `datalog` or
+The constitution and prompt-injection guards never pass. The Datalog guard
+passes a call whose every target a `Fact::Permitted` covers, and then meets an
+`enforced` floor (ADR 0022); permits are added in Rust. `datalog` or
 `prompt_injection` in a build without `reasoner` is a configuration error.
 
 `policy.min_assurance` maps tool-name patterns to the level a guard must have passed a

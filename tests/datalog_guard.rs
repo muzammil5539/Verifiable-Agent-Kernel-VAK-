@@ -16,7 +16,7 @@ use vak::kernel::types::{
 };
 use vak::kernel::{AgentRecord, Guard, Kernel, KernelConfig, ToolHandler};
 use vak::reasoner::datalog::DatalogGuard;
-use vak::reasoner::{Fact, SafetyEngine};
+use vak::reasoner::{Fact, PermitScope, SafetyEngine};
 
 const TOOLS: [&str; 5] = [
     "delete_file",
@@ -226,7 +226,7 @@ async fn negation_and_aggregation_decide_network_calls() {
 }
 
 #[tokio::test]
-async fn warnings_escalate_and_the_guard_never_passes() {
+async fn warnings_escalate_and_without_a_permit_nothing_passes() {
     let wary = AgentId::new();
     let mut engine = SafetyEngine::new();
     engine.add_fact(Fact::agent_risk(wary.to_string(), 0.5));
@@ -290,4 +290,114 @@ async fn warnings_escalate_and_the_guard_never_passes() {
         serde_json::json!({"to": "a@example.com"}),
     )
     .await);
+}
+
+#[tokio::test]
+async fn a_permit_lets_the_guard_pass_and_meet_an_enforced_floor() {
+    let (reader, other) = (AgentId::new(), AgentId::new());
+    let mut engine = SafetyEngine::new();
+    engine.add_fact(Fact::permitted_for(
+        reader.to_string(),
+        "delete_file",
+        PermitScope::Path("/srv/scratch".into()),
+    ));
+    // A permit over a critical file is still refused by the rules.
+    engine.add_fact(Fact::permitted(
+        "delete_file",
+        PermitScope::Path("/etc".into()),
+    ));
+    let runs = Arc::new(AtomicUsize::new(0));
+    let floored = kernel(&runs, DatalogGuard::new(engine).unwrap(), |config| {
+        config.policy.min_assurance =
+            BTreeMap::from([("delete_file".to_string(), Assurance::Enforced)]);
+    })
+    .await;
+
+    // Every target permitted, no rule broken: a pass, which meets the floor.
+    ran(call(
+        &floored,
+        reader,
+        "delete_file",
+        serde_json::json!({"path": "/srv/scratch/./old/../tmp.txt"}),
+    )
+    .await);
+    // The decision entry, before the outcome entry, records the pass.
+    let log = floored.get_audit_log().await;
+    let guards = log.iter().rev().find_map(|e| e.guards.as_ref()).unwrap();
+    assert_eq!(guards.checks[0].verdict, GuardVerdict::Pass);
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    // Another agent, a target outside the scope, or one of two targets
+    // outside it: an abstention, which the floor refuses.
+    for (agent, args) in [
+        (other, serde_json::json!({"path": "/srv/scratch/tmp.txt"})),
+        (
+            reader,
+            serde_json::json!({"path": "/srv/scratch/../keep.txt"}),
+        ),
+        (
+            reader,
+            serde_json::json!({"path": "/srv/scratch/a", "target": "/home/b"}),
+        ),
+    ] {
+        let result = call(&floored, agent, "delete_file", args.clone()).await;
+        assert!(
+            matches!(&result, Err(KernelError::PolicyViolation { policy_id, .. }) if policy_id == "policy.min_assurance"),
+            "{args}: {result:?}"
+        );
+    }
+
+    // Permitted, but a rule fires: refused by the guard.
+    let result = call(
+        &floored,
+        reader,
+        "delete_file",
+        serde_json::json!({"path": "/etc/shadow"}),
+    )
+    .await;
+    assert!(refused_by_guard(&result).contains("RULE_001_CRITICAL_DELETE"));
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_permit_makes_an_uncovered_tool_checked() {
+    // send_email has no rule. With a permit, the guard checks its target:
+    // a permitted recipient passes, any other abstains.
+    let agent = AgentId::new();
+    let mut engine = SafetyEngine::new();
+    engine.add_fact(Fact::permitted(
+        "send_email",
+        PermitScope::Command("team@example.com".into()),
+    ));
+    let runs = Arc::new(AtomicUsize::new(0));
+    let guard = DatalogGuard::new(engine)
+        .unwrap()
+        .with_tool("send_email", "send_email", "to");
+    let floored = kernel(&runs, guard, |config| {
+        config.policy.min_assurance =
+            BTreeMap::from([("send_email".to_string(), Assurance::Enforced)]);
+    })
+    .await;
+    ran(call(
+        &floored,
+        agent,
+        "send_email",
+        serde_json::json!({"to": "team@example.com"}),
+    )
+    .await);
+    let result = call(
+        &floored,
+        agent,
+        "send_email",
+        serde_json::json!({"to": "someone@elsewhere.org"}),
+    )
+    .await;
+    assert!(
+        matches!(&result, Err(KernelError::PolicyViolation { policy_id, .. }) if policy_id == "policy.min_assurance"),
+        "{result:?}"
+    );
+    // With a permit, a missing target is refused, as for a rule.
+    let result = call(&floored, agent, "send_email", serde_json::json!({})).await;
+    assert!(refused_by_guard(&result).contains("no target"));
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
