@@ -194,8 +194,10 @@ registry.suspend(&agent_id, "key rotated").await?;  // refused from the next req
 
 A guard checks a call the policy already allowed (`docs/adr/0013`):
 
-- **Its verdict.** It answers `Pass`, `Abstain` (not its kind of call), `Deny` or
-  `Escalate`.
+- **Its verdict.** It answers `Pass`, `Limit` (a pass under a memory limit, on
+  `main`), `Abstain` (not its kind of call), `Deny` or `Escalate`. A WASM skill
+  runs under the smallest limit any guard, the policy or the call sets; a
+  built-in or handler given a guard limit is refused as `kernel.memory_limit`.
 - **Its level.** It declares one `Assurance` level, from weakest to strongest:
   `Experimental`, `Heuristic`, `Checked` or `Enforced`.
 - **Refusals.** Any guard's `Deny` or `Escalate` refuses the call with

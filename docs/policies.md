@@ -342,7 +342,8 @@ what's left.
 ## Guards
 
 Guards run after policy allows a call, and can only narrow that decision:
-deny it, or ask for escalation. They never turn a denial into an allow.
+deny it, ask for escalation, or, on `main` (unreleased), let it through under
+a memory limit. They never turn a denial into an allow or loosen a limit.
 The built-in guards are turned on in configuration
 ([ADR 0021](adr/0021-reasoner-guards-are-turned-on-by-configuration.md)):
 
@@ -357,6 +358,14 @@ given strength. None of the built-in guards ever passes a call (they deny or
 abstain), so a floor needs a guard you write yourself and add with
 `KernelBuilder::with_guard`
 ([ADR 0013](adr/0013-guards-narrow-allowed-calls-and-policy-can-require-their-assurance.md)).
+
+A guard you write can answer `GuardVerdict::limit(bytes, reason)` to let a
+call through under a memory limit, say a smaller one for a call with a large
+input. It counts as a pass toward `policy.min_assurance`. The call runs under
+the smallest of every guard's limit, the policy's and the call's own, and the
+guard's verdict, limit included, is recorded in the audit log. As with a
+[policy limit](#memory-limits), a built-in or handler that a guard gives a
+limit is refused and recorded as `kernel.memory_limit`, and nothing runs.
 
 ## Checking a policy without running anything
 
