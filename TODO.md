@@ -208,12 +208,14 @@ request path. In order of leverage:
          that names another agent is refused.
       5. **Labels are never forgotten.** Each agent's label lives as long as the
          kernel; an embedder that mints an agent per task keeps one per task.
-- [ ] **Signed S3 uploads (finding K12).** `S3AuditBackend` and
-      `MultiRegionS3Backend` fail every flush: they can't sign requests (AWS
-      Signature V4), and used to pretend to upload. Implement SigV4 against an
-      S3-compatible endpoint that CI can run (MinIO), or depend on an AWS SDK,
-      then cross-region `check_consistency`. Until then, don't configure them as
-      archives.
+- [ ] **S3 archives, the rest (finding K12).** ~~Signed uploads~~ done:
+      `S3AuditBackend` and `MultiRegionS3Backend` sign each PutObject with AWS
+      Signature V4 (`src/audit/sigv4.rs`), keep entries buffered until a
+      region stores them, and the synchronous `flush()` uploads. Still open:
+      1. **Cross-region `check_consistency`.** It fails, since nothing lists or
+         reads the stored objects back.
+      2. **Run the backend against MinIO in CI.** The signer is checked against
+         AWS's published examples and a local stand-in, never a real store.
 - [ ] **Verified marketplace installs (finding K14).** With
       `verify_signatures`, the default, `MarketplaceClient::install` refuses
       every skill: it can't verify a signature, and a key the registry

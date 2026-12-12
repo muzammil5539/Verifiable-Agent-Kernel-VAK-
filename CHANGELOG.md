@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python: information-flow labels (ADR 0014). `PolicyConfig(labels=LabelConfig(enabled=True, sources=..., external=...))` turns them on, `execute_tool(..., label=...)` (or `ToolRequest.label`) declares the label of data the kernel never returned, and `ToolResponse.label` is the result's label. With labels off, `label` is `None` and declaring one is refused before anything runs. The native `Kernel.from_settings` takes a `labels` key.
 - Datalog rule 10, `RULE_010_SECRET_EGRESS` (ADR 0023): a network action by an agent that read a sensitive file, earlier in the plan or in an earlier call through `DatalogGuard`, is refused unless its target is within an `InternalEndpoint`. `verify_plan` now runs the program once over the whole plan, so rules can join steps.
 
+- Signed S3 uploads (finding K12). `S3AuditBackend` and `MultiRegionS3Backend` now store each flush as one object with an AWS Signature V4 `PutObject`, to AWS or any S3-compatible endpoint (path-style when `endpoint` is set). Credentials come from the config or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`. Entries leave the buffer only once every required region stores them. The synchronous `flush()` uploads too: on a multi-threaded Tokio runtime it blocks the thread, outside a runtime it starts one, and on a current-thread runtime it fails and asks for `flush_async`. `check_consistency` still fails, since regions aren't read back.
 ### Fixed
 
 - Python: two `execute_tool` calls at once (LangGraph runs a turn's tool calls on separate threads) failed with "Already borrowed". They now share the kernel.
@@ -31,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `S3Config` and `multi_region::RegionConfig` have a new `session_token` field (`with_session_token`), so code that builds them with struct literal syntax needs `session_token: None`. Configs without the field read as before.
 - **Breaking:** `PolicyDecision::Allow`, `policy::enforcer::CedarRule`, `policy::enforcer::Decision` and `policy::cedar::CedarDecision::Allow` have a new `memory_limit_bytes` field, so code that builds them with struct literal syntax needs `memory_limit_bytes: None`. Audit logs without the field read as before.
 - **Breaking:** `vak::memory::SecretScrubber` and its types are behind a new `secret-scrubbing` feature, off by default (`full` includes it). Nothing in the kernel calls the scrubber, so it is no longer exported as if it protected tool calls or the audit log. Code that uses it adds `features = ["secret-scrubbing"]`. In Python, `MemoryConfig.enable_secret_scrubbing` now defaults to `False` and says it isn't applied; it never was.
 - Datalog rule 3 lets an agent with the `read_sensitive` capability (`READ_SENSITIVE`) read a sensitive file. No default fact grants it.

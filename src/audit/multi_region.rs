@@ -29,6 +29,7 @@
 //! # }
 //! ```
 
+use crate::audit::sigv4::{self, Credentials, ObjectTarget};
 use crate::audit::{AuditBackend, AuditEntry, AuditError};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -73,10 +74,14 @@ pub struct RegionConfig {
     pub key_prefix: String,
     /// Custom endpoint URL (for LocalStack, MinIO, etc.)
     pub endpoint_url: Option<String>,
-    /// Access key ID (optional, uses IAM role if not set)
+    /// Access key ID. Without both keys, the environment's are used.
     pub access_key_id: Option<String>,
-    /// Secret access key (optional, uses IAM role if not set)
+    /// Secret access key. Without both keys, the environment's
+    /// (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) are used.
     pub secret_access_key: Option<String>,
+    /// Session token for temporary credentials (`x-amz-security-token`).
+    #[serde(default)]
+    pub session_token: Option<String>,
     /// Enable server-side encryption
     pub server_side_encryption: bool,
     /// KMS key ID for encryption (optional)
@@ -97,11 +102,18 @@ impl RegionConfig {
             endpoint_url: None,
             access_key_id: None,
             secret_access_key: None,
+            session_token: None,
             server_side_encryption: true,
             kms_key_id: None,
             weight: 100,
             priority: 100,
         }
+    }
+
+    /// Set a session token, for temporary credentials
+    pub fn with_session_token(mut self, token: impl Into<String>) -> Self {
+        self.session_token = Some(token.into());
+        self
     }
 
     /// Set custom endpoint URL
@@ -687,8 +699,8 @@ impl MultiRegionS3Backend {
         Ok(())
     }
 
-    /// Upload entries to a specific region. Always an error for now:
-    /// uploads aren't implemented (finding K12).
+    /// Uploads entries to one region as a signed `PutObject` and returns
+    /// the object's key.
     async fn upload_to_region(
         &self,
         region: &RegionConfig,
@@ -697,25 +709,48 @@ impl MultiRegionS3Backend {
         if entries.is_empty() {
             return Ok(String::new());
         }
+        let credentials = Credentials::resolve(
+            region.access_key_id.as_deref(),
+            region.secret_access_key.as_deref(),
+            region.session_token.as_deref(),
+        )
+        .map_err(|e| super::s3_backend::kept(e, entries.len()))?;
 
         let object_key = self.generate_object_key(region);
-        let _body = self.serialize_entries(entries)?;
-
-        let _url = if let Some(ref endpoint) = region.endpoint_url {
-            format!("{}/{}/{}", endpoint, region.bucket, object_key)
+        let body = self.serialize_entries(entries)?;
+        let content_type = if self.config.compression {
+            "application/gzip"
         } else {
-            format!(
-                "https://{}.s3.{}.amazonaws.com/{}",
-                region.bucket, region.region, object_key
-            )
+            "application/x-ndjson"
         };
-
-        // The object is ready but can't be sent without AWS Signature V4.
-        // This used to log "upload simulated" and report it stored.
-        Err(super::s3_backend::not_uploaded(
-            entries.len(),
-            &format!("s3://{}/{object_key} ({})", region.bucket, region.region),
-        ))
+        let mut headers = vec![("content-type", content_type)];
+        if region.server_side_encryption {
+            match &region.kms_key_id {
+                Some(kms_key) => {
+                    headers.push(("x-amz-server-side-encryption", "aws:kms"));
+                    headers.push((
+                        "x-amz-server-side-encryption-aws-kms-key-id",
+                        kms_key.as_str(),
+                    ));
+                }
+                None => headers.push(("x-amz-server-side-encryption", "AES256")),
+            }
+        }
+        let target = ObjectTarget {
+            endpoint: region.endpoint_url.as_deref(),
+            bucket: &region.bucket,
+            region: &region.region,
+            key: &object_key,
+        };
+        sigv4::put_object(&self.client, &credentials, &target, body, &headers)
+            .await
+            .map_err(|e| {
+                super::s3_backend::kept(
+                    AuditError::BackendNotAvailable(format!("region {}: {e}", region.region)),
+                    entries.len(),
+                )
+            })?;
+        Ok(object_key)
     }
 
     /// Generate object key for a region
@@ -775,10 +810,11 @@ impl MultiRegionS3Backend {
     ///
     /// # Errors
     ///
-    /// The first required upload that fails. Uploads aren't implemented
-    /// (finding K12), so any buffered entries fail, and stay buffered.
-    /// Active-active used to return `Ok` even when every region failed,
-    /// having dropped the entries.
+    /// The first required upload that fails; the entries stay buffered.
+    /// In active-active mode a region that stored them may be sent them
+    /// again on the next flush, under a new key. Active-active used to
+    /// return `Ok` even when every region failed, having dropped the
+    /// entries.
     pub async fn flush_async(&self) -> Result<Vec<String>, AuditError> {
         let entries: Vec<AuditEntry> = {
             let buffer = self
@@ -906,13 +942,13 @@ impl MultiRegionS3Backend {
     ///
     /// # Errors
     ///
-    /// Always, for now: reading a region back needs signed requests, which
-    /// aren't implemented (finding K12). This used to return `Ok(true)`
-    /// without looking at any region.
+    /// Always, for now: reading regions back isn't implemented (finding
+    /// K12). Uploads are signed, but nothing lists or reads the stored
+    /// objects. This used to return `Ok(true)` without looking at any
+    /// region.
     pub async fn check_consistency(&self) -> Result<bool, AuditError> {
         Err(AuditError::BackendNotAvailable(
-            "cross-region consistency checks aren't implemented: regions can't be read back \
-             without signed S3 requests"
+            "cross-region consistency checks aren't implemented: regions aren't read back"
                 .to_string(),
         ))
     }
@@ -984,8 +1020,9 @@ impl AuditBackend for MultiRegionS3Backend {
         Ok(cache_count as u64)
     }
 
-    /// Fails while anything is buffered: buffered entries aren't stored.
-    /// This used to return `Ok` without uploading.
+    /// Uploads what is buffered, as [`MultiRegionS3Backend::flush_async`],
+    /// and is `Ok` only if every region the replication mode requires
+    /// stored it. Blocks as `S3AuditBackend`'s flush does.
     fn flush(&mut self) -> Result<(), AuditError> {
         let pending = self
             .buffer
@@ -995,7 +1032,7 @@ impl AuditBackend for MultiRegionS3Backend {
         if pending == 0 {
             return Ok(());
         }
-        Err(super::s3_backend::not_uploaded(pending, "every region"))
+        super::s3_backend::block_on(self.flush_async()).map(|_| ())
     }
 
     fn get_by_agent(&self, agent_id: &str) -> Result<Vec<AuditEntry>, AuditError> {
@@ -1204,10 +1241,15 @@ mod tests {
     }
 
     async fn buffered(mode: ReplicationMode, entries: u64) -> MultiRegionS3Backend {
-        let config = MultiRegionConfig::new()
-            .with_primary_region("us-east-1", "primary")
-            .with_replica_region("eu-west-1", "replica")
-            .with_replication_mode(mode);
+        // Endpoints that refuse every connection.
+        let region = |name: &str, bucket: &str| {
+            RegionConfig::new(name, bucket)
+                .with_endpoint("http://127.0.0.1:1")
+                .with_credentials("AKIDTEST", "secret")
+        };
+        let mut config = MultiRegionConfig::new().with_replication_mode(mode);
+        config.primary = Some(region("us-east-1", "primary"));
+        config.replicas = vec![region("eu-west-1", "replica")];
         let mut backend = MultiRegionS3Backend::new(config).await.unwrap();
         for i in 0..entries {
             backend.append(&create_test_entry(i, "agent")).unwrap();
@@ -1240,6 +1282,69 @@ mod tests {
                 .unwrap()
                 .is_empty());
         }
+    }
+
+    async fn at(mode: ReplicationMode, primary: &str, replica: &str) -> MultiRegionS3Backend {
+        let region = |name: &str, bucket: &str, endpoint: &str| {
+            RegionConfig::new(name, bucket)
+                .with_endpoint(endpoint)
+                .with_credentials("AKIDTEST", "s3cr3t")
+        };
+        let mut config = MultiRegionConfig::new().with_replication_mode(mode);
+        config.primary = Some(region("us-east-1", "primary", primary));
+        config.replicas = vec![region("eu-west-1", "replica", replica)];
+        let mut backend = MultiRegionS3Backend::new(config).await.unwrap();
+        for i in 0..2 {
+            backend.append(&create_test_entry(i, "agent")).unwrap();
+        }
+        backend
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_active_active_stores_a_signed_object_in_every_region() {
+        use crate::audit::s3_backend::tests::s3_stand_in;
+        let (primary, primary_got) = s3_stand_in("200 OK").await;
+        let (replica, replica_got) = s3_stand_in("200 OK").await;
+        let backend = at(ReplicationMode::ActiveActive, &primary, &replica).await;
+
+        let keys = backend.flush_async().await.unwrap();
+        let (primary_got, replica_got) = (primary_got.await.unwrap(), replica_got.await.unwrap());
+        assert_eq!(keys.len(), 2, "{keys:?}");
+        for (got, bucket, region) in [
+            (primary_got, "primary", "us-east-1"),
+            (replica_got, "replica", "eu-west-1"),
+        ] {
+            assert!(
+                got.request_line.starts_with(&format!("PUT /{bucket}/")),
+                "{}",
+                got.request_line
+            );
+            let auth = got.header("authorization");
+            assert!(
+                auth.contains(&format!("/{region}/s3/aws4_request")),
+                "{auth}"
+            );
+            assert_eq!(
+                got.header("x-amz-content-sha256"),
+                sigv4::sha256_hex(&got.body)
+            );
+        }
+        assert!(backend.buffer.read().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_active_active_keeps_the_entries_when_one_region_refuses() {
+        use crate::audit::s3_backend::tests::s3_stand_in;
+        let (primary, primary_got) = s3_stand_in("200 OK").await;
+        let (replica, replica_got) = s3_stand_in("500 Internal Server Error").await;
+        let backend = at(ReplicationMode::ActiveActive, &primary, &replica).await;
+
+        let err = backend.flush_async().await.unwrap_err();
+        primary_got.await.unwrap();
+        replica_got.await.unwrap();
+        assert!(err.to_string().contains("eu-west-1"), "{err}");
+        assert!(err.to_string().contains("500"), "{err}");
+        assert_eq!(backend.buffer.read().unwrap().len(), 2);
     }
 
     #[tokio::test]

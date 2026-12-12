@@ -46,6 +46,7 @@ pub mod multi_region;
 pub mod otel;
 pub mod replay;
 pub mod s3_backend;
+mod sigv4;
 pub mod streaming;
 pub mod transparency;
 
