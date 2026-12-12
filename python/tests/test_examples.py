@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
@@ -25,7 +27,8 @@ def run_example(name: str) -> str:
     return result.stdout
 
 
-def test_the_code_auditor_runs_through_the_kernel(native):
+@pytest.mark.usefixtures("native")
+def test_the_code_auditor_runs_through_the_kernel():
     out = run_example("code_auditor_python.py")
 
     # The checks found the planted problems, and only in app.py.
