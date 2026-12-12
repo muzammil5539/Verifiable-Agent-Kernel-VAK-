@@ -2,8 +2,9 @@
 //!
 //! Just what [`S3AuditBackend`](super::s3_backend::S3AuditBackend) and
 //! [`MultiRegionS3Backend`](super::multi_region::MultiRegionS3Backend) need
-//! to store an object: credentials, the signature for a request with its
-//! payload hashed (`x-amz-content-sha256`), and one signed `PutObject`.
+//! to store and read back objects: credentials, the signature for a request
+//! with its payload hashed (`x-amz-content-sha256`), and signed
+//! `PutObject`, `GetObject` and `ListObjectsV2` requests.
 //! HMAC-SHA256 is built on `sha2`, which the crate already uses.
 //!
 //! Credentials come from the backend's configuration, or else from
@@ -190,6 +191,20 @@ pub(crate) struct ObjectTarget<'a> {
 }
 
 impl ObjectTarget<'_> {
+    /// The bucket's URL, for a listing.
+    fn bucket_url(&self) -> Result<reqwest::Url, AuditError> {
+        let raw = match self.endpoint {
+            Some(endpoint) => format!(
+                "{}/{}",
+                endpoint.trim_end_matches('/'),
+                encode_path(self.bucket)
+            ),
+            None => format!("https://{}.s3.{}.amazonaws.com/", self.bucket, self.region),
+        };
+        reqwest::Url::parse(&raw)
+            .map_err(|e| AuditError::BackendNotAvailable(format!("bad S3 URL {raw}: {e}")))
+    }
+
     /// The object's URL, with its path already encoded.
     fn url(&self) -> Result<reqwest::Url, AuditError> {
         let raw = match self.endpoint {
@@ -211,22 +226,45 @@ impl ObjectTarget<'_> {
     }
 }
 
-/// Stores `body` at `target` with a signed `PutObject`. `headers` are the
-/// request's other headers (content type, storage class, encryption); all
-/// are signed.
-///
-/// # Errors
-///
-/// [`AuditError::BackendNotAvailable`] if the request can't be sent or S3
-/// answers anything but success. Then nothing is known to be stored.
-pub(crate) async fn put_object(
+/// `value` URI-encoded for a canonical query string: every byte but
+/// unreserved characters as `%XX`, `/` included.
+pub(crate) fn encode_query_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// A canonical query string: `params` encoded and sorted by name.
+fn canonical_query(params: &[(&str, &str)]) -> String {
+    let mut pairs: Vec<(String, String)> = params
+        .iter()
+        .map(|(k, v)| (encode_query_component(k), encode_query_component(v)))
+        .collect();
+    pairs.sort();
+    pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// Sends a signed request and returns the response if S3 answered with
+/// success. `url`'s query must already be canonical ([`canonical_query`]).
+async fn send_signed(
     client: &reqwest::Client,
     credentials: &Credentials,
-    target: &ObjectTarget<'_>,
+    method: reqwest::Method,
+    url: reqwest::Url,
+    region: &str,
     body: Vec<u8>,
     headers: &[(&str, &str)],
-) -> Result<(), AuditError> {
-    let url = target.url()?;
+) -> Result<reqwest::Response, AuditError> {
     let host = match (url.host_str(), url.port()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         (Some(host), None) => host.to_string(),
@@ -254,16 +292,19 @@ pub(crate) async fn put_object(
     );
     let authorization = authorization(
         credentials,
-        "PUT",
+        method.as_str(),
         url.path(),
-        "",
+        url.query().unwrap_or(""),
         &signed,
         &payload_hash,
-        target.region,
+        region,
         &amz_date,
     );
 
-    let mut request = client.put(url.clone()).body(body);
+    let mut request = client.request(method.clone(), url.clone());
+    if !body.is_empty() || method == reqwest::Method::PUT {
+        request = request.body(body);
+    }
     for (name, value) in signed.iter().filter(|(name, _)| name != "host") {
         request = request.header(name.as_str(), value.as_str());
     }
@@ -271,11 +312,11 @@ pub(crate) async fn put_object(
         .header("authorization", authorization)
         .send()
         .await
-        .map_err(|e| AuditError::BackendNotAvailable(format!("S3 PUT {url} failed: {e}")))?;
+        .map_err(|e| AuditError::BackendNotAvailable(format!("S3 {method} {url} failed: {e}")))?;
 
     let status = response.status();
     if status.is_success() {
-        return Ok(());
+        return Ok(response);
     }
     let detail: String = response
         .text()
@@ -285,8 +326,469 @@ pub(crate) async fn put_object(
         .take(300)
         .collect();
     Err(AuditError::BackendNotAvailable(format!(
-        "S3 refused PUT {url}: {status} {detail}"
+        "S3 refused {method} {url}: {status} {detail}"
     )))
+}
+
+/// Stores `body` at `target` with a signed `PutObject`. `headers` are the
+/// request's other headers (content type, storage class, encryption); all
+/// are signed.
+///
+/// # Errors
+///
+/// [`AuditError::BackendNotAvailable`] if the request can't be sent or S3
+/// answers anything but success. Then nothing is known to be stored.
+pub(crate) async fn put_object(
+    client: &reqwest::Client,
+    credentials: &Credentials,
+    target: &ObjectTarget<'_>,
+    body: Vec<u8>,
+    headers: &[(&str, &str)],
+) -> Result<(), AuditError> {
+    send_signed(
+        client,
+        credentials,
+        reqwest::Method::PUT,
+        target.url()?,
+        target.region,
+        body,
+        headers,
+    )
+    .await
+    .map(drop)
+}
+
+/// The response body, refused if it is longer than `limit` bytes.
+async fn capped_body(
+    mut response: reqwest::Response,
+    limit: usize,
+    what: &str,
+) -> Result<Vec<u8>, AuditError> {
+    let too_big = || {
+        AuditError::BackendNotAvailable(format!("{what} is larger than {limit} bytes"))
+    };
+    if response
+        .content_length()
+        .is_some_and(|n| n > limit as u64)
+    {
+        return Err(too_big());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| AuditError::BackendNotAvailable(format!("reading {what}: {e}")))?
+    {
+        if body.len() + chunk.len() > limit {
+            return Err(too_big());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// Reads the object at `target` with a signed `GetObject`.
+///
+/// # Errors
+///
+/// [`AuditError::BackendNotAvailable`] if the request fails, S3 refuses
+/// it, or the object is larger than `limit` bytes.
+pub(crate) async fn get_object(
+    client: &reqwest::Client,
+    credentials: &Credentials,
+    target: &ObjectTarget<'_>,
+    limit: usize,
+) -> Result<Vec<u8>, AuditError> {
+    let response = send_signed(
+        client,
+        credentials,
+        reqwest::Method::GET,
+        target.url()?,
+        target.region,
+        Vec::new(),
+        &[],
+    )
+    .await?;
+    capped_body(response, limit, &format!("object {}", target.key)).await
+}
+
+/// The most keys [`list_objects`] returns.
+pub(crate) const MAX_LISTED_KEYS: usize = 1_000_000;
+
+/// The largest page of a listing read, in bytes.
+const MAX_LISTING_PAGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The keys of every object in `target`'s bucket whose key starts with
+/// `prefix`, with signed `ListObjectsV2` requests, following continuation
+/// tokens. `target.key` is ignored.
+///
+/// # Errors
+///
+/// [`AuditError::BackendNotAvailable`] if a request fails or is refused, a
+/// page can't be read, or there are more than [`MAX_LISTED_KEYS`] keys.
+pub(crate) async fn list_objects(
+    client: &reqwest::Client,
+    credentials: &Credentials,
+    target: &ObjectTarget<'_>,
+    prefix: &str,
+) -> Result<Vec<String>, AuditError> {
+    let mut keys = Vec::new();
+    let mut token: Option<String> = None;
+    loop {
+        let mut params = vec![("list-type", "2"), ("prefix", prefix)];
+        if let Some(token) = &token {
+            params.push(("continuation-token", token));
+        }
+        let mut url = target.bucket_url()?;
+        url.set_query(Some(&canonical_query(&params)));
+        let response = send_signed(
+            client,
+            credentials,
+            reqwest::Method::GET,
+            url,
+            target.region,
+            Vec::new(),
+            &[],
+        )
+        .await?;
+        let page = capped_body(response, MAX_LISTING_PAGE_BYTES, "a listing page").await?;
+        let page = String::from_utf8(page).map_err(|_| {
+            AuditError::BackendNotAvailable("a listing page isn't UTF-8".to_string())
+        })?;
+        keys.extend(xml_values(&page, "Key")?);
+        if keys.len() > MAX_LISTED_KEYS {
+            return Err(AuditError::BackendNotAvailable(format!(
+                "more than {MAX_LISTED_KEYS} objects start with '{prefix}'"
+            )));
+        }
+        let truncated = xml_values(&page, "IsTruncated")?.first().map(String::as_str)
+            == Some("true");
+        if !truncated {
+            return Ok(keys);
+        }
+        let next = xml_values(&page, "NextContinuationToken")?.into_iter().next();
+        match next {
+            Some(next) if Some(&next) != token.as_ref() => token = Some(next),
+            _ => {
+                return Err(AuditError::BackendNotAvailable(
+                    "a truncated listing gave no new continuation token".to_string(),
+                ))
+            }
+        }
+    }
+}
+
+/// The text of every `<tag>` element in `xml`, unescaped. Enough for S3's
+/// listing, whose elements of interest hold text only.
+fn xml_values(xml: &str, tag: &str) -> Result<Vec<String>, AuditError> {
+    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+    let mut values = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find(&open) {
+        let after = &rest[start + open.len()..];
+        let end = after.find(&close).ok_or_else(|| {
+            AuditError::BackendNotAvailable(format!("a listing has an unclosed <{tag}>"))
+        })?;
+        values.push(xml_unescape(&after[..end])?);
+        rest = &after[end + close.len()..];
+    }
+    Ok(values)
+}
+
+/// `text` with XML's five named entities and numeric references replaced.
+fn xml_unescape(text: &str) -> Result<String, AuditError> {
+    let bad = |what: &str| {
+        AuditError::BackendNotAvailable(format!("a listing has a bad character reference {what}"))
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        let semi = after.find(';').ok_or_else(|| bad(after))?;
+        let name = &after[..semi];
+        let c = match name {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            _ => {
+                let code = if let Some(hex) = name.strip_prefix("#x") {
+                    u32::from_str_radix(hex, 16).ok()
+                } else if let Some(dec) = name.strip_prefix('#') {
+                    dec.parse().ok()
+                } else {
+                    None
+                };
+                code.and_then(char::from_u32).ok_or_else(|| bad(name))?
+            }
+        };
+        out.push(c);
+        rest = &after[semi + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// A stand-in for S3 in tests: an in-memory store that serves signed
+/// `PutObject`, `GetObject` and `ListObjectsV2` path-style, checking each
+/// signature against the key pair `AKIDTEST` / `s3cr3t`.
+#[cfg(test)]
+pub(crate) mod fake_s3 {
+    use super::{authorization, sha256_hex, Credentials};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    type Store = Arc<Mutex<BTreeMap<(String, String), Vec<u8>>>>;
+
+    /// A running stand-in.
+    pub(crate) struct FakeS3 {
+        /// `http://127.0.0.1:port`.
+        pub endpoint: String,
+        store: Store,
+    }
+
+    impl FakeS3 {
+        /// Starts a stand-in whose listings hold at most `page_size` keys.
+        pub(crate) async fn start(page_size: usize) -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let store: Store = Arc::default();
+            let served = Arc::clone(&store);
+            tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    let store = Arc::clone(&served);
+                    tokio::spawn(async move {
+                        let (status, body) = match read_request(&mut socket).await {
+                            Some(request) => handle(&store, page_size, request),
+                            None => ("400 Bad Request", Vec::new()),
+                        };
+                        let head = format!(
+                            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = socket.write_all(head.as_bytes()).await;
+                        let _ = socket.write_all(&body).await;
+                        let _ = socket.shutdown().await;
+                    });
+                }
+            });
+            Self { endpoint, store }
+        }
+
+        /// The keys stored in `bucket`.
+        pub(crate) fn keys(&self, bucket: &str) -> Vec<String> {
+            self.store
+                .lock()
+                .unwrap()
+                .keys()
+                .filter(|(b, _)| b == bucket)
+                .map(|(_, k)| k.clone())
+                .collect()
+        }
+
+        /// The object at `bucket`/`key`.
+        pub(crate) fn get(&self, bucket: &str, key: &str) -> Option<Vec<u8>> {
+            self.store
+                .lock()
+                .unwrap()
+                .get(&(bucket.to_string(), key.to_string()))
+                .cloned()
+        }
+
+        /// Stores `body` at `bucket`/`key`, as if another writer had.
+        pub(crate) fn put(&self, bucket: &str, key: &str, body: Vec<u8>) {
+            self.store
+                .lock()
+                .unwrap()
+                .insert((bucket.to_string(), key.to_string()), body);
+        }
+
+        /// Removes the object at `bucket`/`key`.
+        pub(crate) fn remove(&self, bucket: &str, key: &str) {
+            self.store
+                .lock()
+                .unwrap()
+                .remove(&(bucket.to_string(), key.to_string()));
+        }
+    }
+
+    struct Request {
+        method: String,
+        path: String,
+        query: String,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    }
+
+    impl Request {
+        fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_str())
+        }
+    }
+
+    async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<Request> {
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let head_end = loop {
+            if let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                break i;
+            }
+            let n = socket.read(&mut chunk).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            raw.extend_from_slice(&chunk[..n]);
+        };
+        let head = String::from_utf8(raw[..head_end].to_vec()).ok()?;
+        let mut lines = head.split("\r\n");
+        let mut request_line = lines.next()?.split(' ');
+        let method = request_line.next()?.to_string();
+        let target = request_line.next()?;
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let headers: Vec<(String, String)> = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(n, v)| (n.trim().to_ascii_lowercase(), v.trim().to_string()))
+            .collect();
+        let length: usize = headers
+            .iter()
+            .find(|(n, _)| n == "content-length")
+            .and_then(|(_, v)| v.parse().ok())
+            .unwrap_or(0);
+        let mut body = raw[head_end + 4..].to_vec();
+        while body.len() < length {
+            let n = socket.read(&mut chunk).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            body.extend_from_slice(&chunk[..n]);
+        }
+        Some(Request {
+            method,
+            path: path.to_string(),
+            query: query.to_string(),
+            headers,
+            body,
+        })
+    }
+
+    fn decode(component: &str) -> String {
+        let bytes = component.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                if let Ok(b) = u8::from_str_radix(&component[i + 1..i + 3], 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    fn signature_holds(request: &Request) -> bool {
+        let Some(auth) = request.header("authorization") else {
+            return false;
+        };
+        let field = |name: &str| {
+            auth.split(", ")
+                .find_map(|part| part.split_once(&format!("{name}=")).map(|(_, v)| v))
+                .unwrap_or("")
+                .to_string()
+        };
+        let region = field("Credential").split('/').nth(2).unwrap_or("").to_string();
+        let signed: Vec<(String, String)> = field("SignedHeaders")
+            .split(';')
+            .map(|name| {
+                (
+                    name.to_string(),
+                    request.header(name).unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+        let payload_hash = request.header("x-amz-content-sha256").unwrap_or("");
+        if payload_hash != sha256_hex(&request.body) {
+            return false;
+        }
+        let expected = authorization(
+            &Credentials::new("AKIDTEST", "s3cr3t", None),
+            &request.method,
+            &request.path,
+            &request.query,
+            &signed,
+            payload_hash,
+            &region,
+            request.header("x-amz-date").unwrap_or(""),
+        );
+        expected == auth
+    }
+
+    fn escape(text: &str) -> String {
+        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+
+    fn handle(store: &Store, page_size: usize, request: Request) -> (&'static str, Vec<u8>) {
+        if !signature_holds(&request) {
+            return ("403 Forbidden", b"<Error><Code>SignatureDoesNotMatch</Code></Error>".to_vec());
+        }
+        let path = request.path.trim_start_matches('/');
+        let (bucket, key) = path.split_once('/').unwrap_or((path, ""));
+        let (bucket, key) = (decode(bucket), decode(key));
+        let mut store = store.lock().unwrap();
+        match (request.method.as_str(), key.is_empty()) {
+            ("PUT", false) => {
+                store.insert((bucket, key), request.body);
+                ("200 OK", Vec::new())
+            }
+            ("GET", false) => match store.get(&(bucket, key)) {
+                Some(body) => ("200 OK", body.clone()),
+                None => ("404 Not Found", b"<Error><Code>NoSuchKey</Code></Error>".to_vec()),
+            },
+            ("GET", true) => {
+                let params: BTreeMap<String, String> = request
+                    .query
+                    .split('&')
+                    .filter_map(|pair| pair.split_once('='))
+                    .map(|(k, v)| (decode(k), decode(v)))
+                    .collect();
+                if params.get("list-type").map(String::as_str) != Some("2") {
+                    return ("400 Bad Request", Vec::new());
+                }
+                let prefix = params.get("prefix").cloned().unwrap_or_default();
+                let after = params.get("continuation-token").cloned().unwrap_or_default();
+                let keys: Vec<&String> = store
+                    .keys()
+                    .filter(|(b, k)| *b == bucket && k.starts_with(&prefix) && k.as_str() > after.as_str())
+                    .map(|(_, k)| k)
+                    .collect();
+                let page = &keys[..keys.len().min(page_size)];
+                let truncated = keys.len() > page.len();
+                let mut xml = String::from("<ListBucketResult>");
+                for key in page {
+                    xml.push_str(&format!("<Contents><Key>{}</Key></Contents>", escape(key)));
+                }
+                xml.push_str(&format!("<IsTruncated>{truncated}</IsTruncated>"));
+                if truncated {
+                    xml.push_str(&format!(
+                        "<NextContinuationToken>{}</NextContinuationToken>",
+                        escape(page.last().unwrap())
+                    ));
+                }
+                xml.push_str("</ListBucketResult>");
+                ("200 OK", xml.into_bytes())
+            }
+            _ => ("405 Method Not Allowed", Vec::new()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -427,5 +929,65 @@ mod tests {
             aws.url().unwrap().as_str(),
             "https://audit.s3.us-east-1.amazonaws.com/logs/a%20b.jsonl"
         );
+    }
+
+    #[test]
+    fn query_components_encode_everything_but_unreserved_characters() {
+        assert_eq!(encode_query_component("a-b_c.d~e"), "a-b_c.d~e");
+        assert_eq!(encode_query_component("logs/2026 x+y"), "logs%2F2026%20x%2By");
+        assert_eq!(
+            canonical_query(&[("prefix", "a/"), ("list-type", "2"), ("continuation-token", "t=1")]),
+            "continuation-token=t%3D1&list-type=2&prefix=a%2F"
+        );
+    }
+
+    #[test]
+    fn listing_text_is_unescaped_and_bad_references_are_refused() {
+        let xml = "<Key>a&amp;b&lt;&#62;&#x41;&apos;&quot;</Key><Key>c</Key>";
+        assert_eq!(xml_values(xml, "Key").unwrap(), vec!["a&b<>A'\"", "c"]);
+        assert!(xml_values("<Key>a&nbsp;</Key>", "Key").is_err());
+        assert!(xml_values("<Key>a&#xD800;</Key>", "Key").is_err());
+        assert!(xml_values("<Key>open", "Key").is_err());
+        assert!(xml_values("<IsTruncated>false</IsTruncated>", "Key")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn objects_are_listed_across_pages_and_read_back() {
+        let s3 = fake_s3::FakeS3::start(2).await;
+        let client = reqwest::Client::new();
+        let credentials = Credentials::new("AKIDTEST", "s3cr3t", None);
+        let at = |key| ObjectTarget {
+            endpoint: Some(&s3.endpoint),
+            bucket: "archive",
+            region: "us-east-1",
+            key,
+        };
+        for key in ["logs/a 1", "logs/b+2", "logs/c&3", "logs/d", "other/e"] {
+            put_object(&client, &credentials, &at(key), key.as_bytes().to_vec(), &[])
+                .await
+                .unwrap();
+        }
+        let keys = list_objects(&client, &credentials, &at(""), "logs/")
+            .await
+            .unwrap();
+        assert_eq!(keys, ["logs/a 1", "logs/b+2", "logs/c&3", "logs/d"]);
+        assert_eq!(
+            get_object(&client, &credentials, &at("logs/c&3"), 100).await.unwrap(),
+            b"logs/c&3"
+        );
+        let err = get_object(&client, &credentials, &at("logs/c&3"), 4)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("larger than 4 bytes"), "{err}");
+        let err = get_object(&client, &credentials, &at("logs/none"), 100)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("404"), "{err}");
+
+        let wrong = Credentials::new("AKIDTEST", "wrong", None);
+        let err = list_objects(&client, &wrong, &at(""), "logs/").await.unwrap_err();
+        assert!(err.to_string().contains("403"), "{err}");
     }
 }
