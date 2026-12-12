@@ -1,0 +1,137 @@
+# Status and roadmap
+
+VAK 0.4.0 is the first public release, and it is alpha software. The request
+path, policy, audit log and sandbox are built, tested through
+`Kernel::execute`, and covered by CI. Several modules around that core are
+research code: some are heuristics, some are stubs, and a few are known not to
+deliver what their names suggest. This page says which is which.
+
+It is kept in step with [`TODO.md`](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/TODO.md),
+the working task list, and with the findings table in the
+[design audit](architecture-v2.md#2-audit-claims-versus-code), which records
+each problem with file and line evidence.
+
+## How to read the labels
+
+| Label | Meaning |
+|---|---|
+| **Stable** | On the request path, tested through `Kernel::execute`, and safe to rely on within an alpha release. |
+| **Opt-in** | Built and tested, but off until you turn it on in configuration or with a Cargo feature. |
+| **Heuristic** | Gives a useful signal, but no guarantee. Never the reason a call is allowed. |
+| **Experimental** | Behind a feature flag that is off by default. Do not rely on it. |
+| **Standalone** | Works as a library module, but `Kernel::execute` never calls it. |
+
+## What ships in 0.4.0
+
+### Core
+
+| Component | State | Notes |
+|---|---|---|
+| Mediation pipeline (`Kernel::execute`) | Stable | Admit, budget, decide, guard, record, execute, record outcome, respond. [ADR 0003](adr/0003-admit-budget-record-outcome-pipeline-stages.md) |
+| Agent registry, sessions, per-agent tool scope | Stable | `security.require_registered_agents` refuses unknown agents. |
+| Per-agent rate limits | Stable | Token bucket, `security.max_requests_per_minute`. |
+| Default-deny decisions | Stable | No matching rule means deny. A policy file that fails to load denies everything. |
+| Tool blocklist | Stable | `security.blocked_tools` wins over every policy engine. [ADR 0017](adr/0017-blocked-tools-are-denied-whatever-decides-the-rest.md) |
+| YAML policy rules | Stable | `permit`/`forbid` with conditions. See [Writing policies](policies.md). |
+| Cedar policies | Opt-in | Feature `cedar`, `policy.format: cedar`. [ADR 0008](adr/0008-cedar-policies-through-the-cedar-policy-crate.md) |
+| SymCC proofs about Cedar policy sets | Opt-in | Feature `cedar-analysis`, needs cvc5. [ADR 0009](adr/0009-symcc-proofs-about-cedar-policy-sets.md) |
+| Audit log (RFC 9162 Merkle tree) | Stable | Memory, JSONL and SQLite adapters; inclusion and consistency proofs; Ed25519-signed tree heads. [ADR 0007](adr/0007-one-audit-path-for-mediated-actions.md) |
+| Receipts | Stable | Every response carries both log positions and a signed head. |
+| WASM sandbox | Stable | Wasmtime 51, Cranelift only, fuel and epoch limits, shared engine and module cache. [ADR 0004](adr/0004-shared-sandbox-runtime.md), [ADR 0010](adr/0010-wasmtime-49-cranelift-only.md) |
+| Signed skills | Stable | Ed25519 over the module digest and manifest, checked against `security.trusted_skill_keys`. [ADR 0005](adr/0005-signed-skills-pinned-to-their-module.md) |
+| Guard stage and `policy.min_assurance` | Stable | Guards can only narrow what policy allowed. [ADR 0013](adr/0013-guards-narrow-allowed-calls-and-policy-can-require-their-assurance.md) |
+| Constitution guard | Opt-in | `policy.constitution: true`. A small fixed rule set; it denies or abstains, never passes. [ADR 0018](adr/0018-the-constitution-runs-as-an-enforced-guard-that-only-denies.md) |
+| Datalog safety rules (Ascent) | Opt-in | Feature `reasoner`, `policy.datalog: true`. Denies or abstains, never passes. [ADR 0020](adr/0020-datalog-safety-rules-run-on-ascent-as-an-enforced-guard.md) |
+| Prompt-injection guard | Opt-in, heuristic | Feature `reasoner`, `policy.prompt_injection`. Regex patterns; denies or escalates, never passes. [ADR 0019](adr/0019-the-prompt-injection-detector-is-a-heuristic-guard-that-never-passes.md) |
+| Information-flow labels | Opt-in | `policy.labels.enabled`. Per-agent labels that only rise; YAML and Cedar policies can read them. [ADR 0014](adr/0014-information-flow-labels-per-agent-that-only-rise.md) |
+
+### Interfaces
+
+| Component | State | Notes |
+|---|---|---|
+| Rust crate [`vak`](https://crates.io/crates/vak) | Stable | The library. |
+| [`vak` command](cli.md) (crate `vak-cli`) | Stable | `run`, `check`, `audit verify`, `audit head`, `receipt verify`, `keygen`, `pubkey`, `mcp`. Prebuilt binaries on the GitHub release. |
+| MCP server (`vak mcp`) | Stable | Every `execute_skill` call goes through `Kernel::execute`. The agent is bound to the server process. Speaks MCP protocol `2024-11-05`. |
+| Python SDK ([`verifiable-agent-kernel`](https://pypi.org/project/verifiable-agent-kernel/)) | Stable | abi3 wheels for Python 3.9 and up. `kernel.guard()` and `register_tool()` put Python functions behind the kernel. |
+| Agent framework examples | Stable | LangGraph, OpenAI Agents SDK, Claude Agent SDK. See [Agent frameworks](integrations.md). |
+| Docker image | Stable | Build it from the repository's `Dockerfile`. The release workflow can push it to GHCR, but no image is published yet. |
+
+### Research modules
+
+| Component | State | Notes |
+|---|---|---|
+| Process reward model scoring (PRM) | Heuristic, standalone | An LLM-as-judge prompt, not a trained model (finding R1). |
+| Tree-of-thoughts search (MCTS) | Heuristic, standalone | Value-guided search, no rollouts (finding R2). |
+| Z3 verification gateway | Standalone | Evaluates one concrete input; needs a `z3` binary on `PATH` (finding V2). |
+| Zero-knowledge proofs | Experimental | Feature `experimental-zk`. **Not a proof system**: any 64-character hex response verifies (finding V1). |
+| Memory tiers (working, episodic, semantic) | Standalone | Episodic tier is Merkle-chained. Vector search is a brute-force scan; the HNSW and IVF options are not implemented (finding M1). |
+| Sparse Merkle tree | Standalone | Fixed and tested ([ADR 0015](adr/0015-sparse-merkle-tree-derives-every-node-and-checks-proofs.md)), not on the request path. |
+| Swarm voting and consensus | Standalone | Unsigned single-round tally; not Byzantine fault tolerant (finding S1). Sycophancy detection measures vote entropy only (S2). |
+| A2A messaging | Standalone | An in-process message bus, not the A2A HTTP protocol; signatures are not set or checked (finding I2). |
+| `SecretScrubber` | Standalone | Redacts correctly, but nothing in the kernel calls it yet. |
+| S3 and multi-region audit archives | Fails closed | Uploads are not implemented (no AWS Signature V4), so every flush fails and keeps its buffer (finding K12). Do not configure them. |
+| Skill marketplace installs | Fails closed | With signature checks on (the default), `install` refuses every skill (finding K14). |
+
+## In development
+
+The next work, in rough priority order. Each item is open in `TODO.md`.
+
+1. **Guards that can pass.** The three built-in guards deny or abstain, so a
+   `policy.min_assurance` floor still needs a guard you write yourself. Next:
+   Datalog rules over a whole plan's actions (read a secret, then call out),
+   and a `permitted` relation so the Datalog guard can pass a call.
+2. **Information-flow labels, the rest of the design.** Labels in the Python
+   binding (declare a label, read the result's), value handles so arguments
+   can carry their own labels, an AgentDojo benchmark harness, and freeing an
+   agent's label when it ends.
+3. **Per-call resource limits.** A memory field on `ToolRequest`, so a call
+   can ask for a lower limit than the kernel's per-skill default.
+4. **Signed S3 uploads** (AWS Signature V4), so the audit log can be archived
+   to S3-compatible storage, then cross-region consistency checks.
+5. **Verified marketplace installs.** The registry delivers a manifest signed
+   by a trusted key, which the kernel verifies when it loads the skill.
+6. **High-risk actions through the reasoner.** Route calls marked high-risk
+   through PRM, Datalog and Z3 before they run, and decide what happens when
+   `z3` isn't installed.
+7. **Wire `SecretScrubber` in, or put it behind a feature flag.** Wiring it
+   into the audit path changes what the log commits to, so it needs a
+   decision record first.
+8. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
+   `cedar-policy` still depends on it, and VAK's public types use
+   `chrono::DateTime`, so the switch is a breaking change for a later release.
+9. **Retitle or rewrite the code auditor demo.** `examples/code_auditor_python.py`
+   doesn't use VAK yet.
+
+### Further out
+
+- A real zero-knowledge proof backend (for example arkworks or a zkVM).
+- Signed, multi-phase swarm consensus (`QuorumVote`), if multi-agent
+  orchestration through the kernel becomes a near-term use case.
+- MCP protocol `2026-07-28` (stateless core, header routing, OAuth).
+- Persistent tiles for the audit log, so it doesn't hold every entry in
+  memory, and witness cosigning of tree heads.
+- The WebAssembly Component Model for skills.
+- A `vak check` mode that runs guards, and the `vak-guard` plugin that
+  depends on it.
+- CI checks that are required before a merge to `main`.
+
+## Recently finished
+
+Since 0.4.0 (see the `[Unreleased]` section of the
+[changelog](changelog.md)):
+
+- `kernel.guard()` and `register_tool()` in the Python SDK.
+- Measured per-call overhead: about 30 µs for an allowed call with the log in
+  memory, about 0.5 ms with the log flushed to disk
+  ([details](performance-tuning.md#performance-characteristics)).
+- The MCP server binds its agent at start, so a client can't switch identity
+  to reset its budget or drop its label.
+- Randomized tests and nightly fuzzing for everything a verifier reads:
+  proofs, receipts, audit log files, MCP messages and YAML config.
+- `serde_yaml` replaced with `serde-saphyr`.
+
+## Reporting problems
+
+Open an issue on [GitHub](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/issues).
+Report security problems privately, as the
+[security policy](security-policy.md) describes.

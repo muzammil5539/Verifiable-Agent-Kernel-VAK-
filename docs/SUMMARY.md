@@ -41,4 +41,8 @@
 
 # Project
 
+- [Status and roadmap](status.md)
+- [Changelog](changelog.md)
+- [Contributing](contributing.md)
+- [Security policy](security-policy.md)
 - [Releasing](releasing.md)

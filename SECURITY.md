@@ -24,7 +24,7 @@ In scope, for the trusted core (`src/kernel`, `src/policy`, `src/audit`, `src/se
 - loading a skill that isn't signed by a trusted key
 - secrets reaching logs, audit entries or responses unredacted
 
-Out of scope: the modules the docs already mark as not sound (the zero-knowledge module, the sparse Merkle tree and swarm voting; see [docs/architecture-v2.md](docs/architecture-v2.md)), heuristic guards missing an attack (prompt-injection detection is a heuristic, not a guarantee), and denial of service by a caller the deployment already trusts.
+Out of scope: the modules the docs already mark as not sound (the zero-knowledge module and swarm voting; see [Status and roadmap](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/docs/status.md)), heuristic guards missing an attack (prompt-injection detection is a heuristic, not a guarantee), and denial of service by a caller the deployment already trusts.
 
 ## Supported versions
 
