@@ -67,7 +67,7 @@ each problem with file and line evidence.
 | Sparse Merkle tree | Standalone | Fixed and tested ([ADR 0015](adr/0015-sparse-merkle-tree-derives-every-node-and-checks-proofs.md)), not on the request path. |
 | Swarm voting and consensus | Standalone | Unsigned single-round tally; not Byzantine fault tolerant (finding S1). Sycophancy detection measures vote entropy only (S2). |
 | A2A messaging | Standalone | An in-process message bus, not the A2A HTTP protocol; signatures are not set or checked (finding I2). |
-| `SecretScrubber` | Standalone | Redacts correctly, but nothing in the kernel calls it yet. |
+| `SecretScrubber` | Standalone | Feature `secret-scrubbing`, off by default. Redacts correctly, but nothing in the kernel calls it: tool calls and the audit log aren't scrubbed. |
 | S3 and multi-region audit archives | Fails closed | Uploads are not implemented (no AWS Signature V4), so every flush fails and keeps its buffer (finding K12). Do not configure them. |
 | Skill marketplace installs | Fails closed | With signature checks on (the default), `install` refuses every skill (finding K14). |
 
@@ -90,10 +90,7 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
 6. **High-risk actions through the reasoner.** Route calls marked high-risk
    through PRM, Datalog and Z3 before they run, and decide what happens when
    `z3` isn't installed.
-7. **Wire `SecretScrubber` in, or put it behind a feature flag.** Wiring it
-   into the audit path changes what the log commits to, so it needs a
-   decision record first.
-8. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
+7. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
    `cedar-policy` still depends on it, and VAK's public types use
    `chrono::DateTime`, so the switch is a breaking change for a later release.
 
@@ -154,6 +151,9 @@ This documentation is built from `main`, so pages that use them say so.
 - The code auditor example now runs through the kernel: its file reads and
   findings are guarded tools, and the policy refuses its attempts to read
   `.env` or write files.
+- `SecretScrubber` is behind a new `secret-scrubbing` feature, off by
+  default, since nothing in the kernel calls it. Code that imports it from
+  0.4.0 needs the feature turned on.
 - Measured per-call overhead: about 30 µs for an allowed call with the log in
   memory, about 0.5 ms with the log flushed to disk
   ([details](performance-tuning.md#what-vak-costs-per-call)).

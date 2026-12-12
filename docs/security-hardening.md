@@ -173,8 +173,9 @@ See [Writing policies](policies.md) for the context fields.
   them as files at run time. Never put them in an image or a repository.
 - Don't pass secrets to tools as arguments. Arguments are visible to guards
   and to Cedar policies, and to anything your host tools log.
-- The `memory` module has a `SecretScrubber` for redacting secrets from text
-  you store in agent memory. The kernel doesn't apply it to tool calls.
+- With the `secret-scrubbing` feature, `vak::memory::SecretScrubber` redacts
+  secrets from text you store in agent memory. You call it yourself: the
+  kernel doesn't apply it to tool calls or the audit log.
 
 ## The host
 

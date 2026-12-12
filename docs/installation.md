@@ -37,6 +37,7 @@ The default features are `wasm` (the Wasmtime sandbox and signed skills) and
 |---|---|
 | `wasm` | WASM skills: sandbox, skill registry, skill signatures. Default. |
 | `memory` | Working, episodic and semantic memory tiers. Default. |
+| `secret-scrubbing` | `vak::memory::SecretScrubber`, for redacting secrets from text you pass it. The kernel doesn't call it. Implies `memory`. |
 | `cedar` | Cedar policies through the `cedar-policy` crate. |
 | `cedar-analysis` | SymCC proofs about Cedar policy sets. Needs cvc5 1.3.1 at run time. |
 | `reasoner` | Datalog safety rules, prompt-injection guard, PRM scoring, Z3 gateway, tree search. |

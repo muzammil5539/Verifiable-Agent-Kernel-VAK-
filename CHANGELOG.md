@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `vak::memory::SecretScrubber` and its types are behind a new `secret-scrubbing` feature, off by default (`full` includes it). Nothing in the kernel calls the scrubber, so it is no longer exported as if it protected tool calls or the audit log. Code that uses it adds `features = ["secret-scrubbing"]`. In Python, `MemoryConfig.enable_secret_scrubbing` now defaults to `False` and says it isn't applied; it never was.
 - `examples/code_auditor_python.py` now runs through the kernel. Its file reads and findings are guarded tools; the policy refuses its attempts to read `.env` or write a file, and it prints the audit chain check, Merkle root and signed tree head. It used to import nothing from `vak`. `python/tests/test_examples.py` runs it against the native module.
 - A WASM skill's manifest `max_memory_mb` (64 MiB when unset) is now enforced when it is below the kernel's limit. Skills used to get the kernel's limit whatever the manifest said. `ToolRequest` has a new public field, so code that builds it with struct literal syntax needs `memory_limit_bytes: None`.
 - YAML is read and written with `serde-saphyr` instead of the deprecated `serde_yaml`. This drops `unsafe-libyaml` (RUSTSEC-2024-0449) from the dependency tree. Written manifests now quote version strings such as `"1.0.0"`.

@@ -255,7 +255,7 @@ request path. In order of leverage:
       "max_tokens" keep their values. Nothing on the kernel's path calls the
       scrubber yet.
 
-- [ ] **`SecretScrubber` is fixed but nothing calls it.** It redacts correctly
+- [x] **`SecretScrubber` is fixed but nothing calls it.** It redacts correctly
       now, but nothing in the kernel, the audit path or the memory tiers uses
       it, so it protects nothing. Not to be decided as a side effect of other
       work; two options:
@@ -268,6 +268,9 @@ request path. In order of leverage:
       - **Gate it behind a feature flag** (e.g. `secret-scrubbing`, off by
         default), so it isn't exported as if it were active, until there is a
         caller. Cheaper, and honest about its status.
+      *Decided (Dec 12): gated.* It is behind `secret-scrubbing`, off by
+      default and in `full`. Wiring it into the audit path is still open and
+      still needs the ADR above before anything on the kernel's path calls it.
 
 - [x] **MCP `execute_skill` reports success without running anything** (finding I3
       in `docs/architecture-v2.md`). It now runs every call through
