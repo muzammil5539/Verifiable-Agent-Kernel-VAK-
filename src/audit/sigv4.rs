@@ -364,13 +364,9 @@ async fn capped_body(
     limit: usize,
     what: &str,
 ) -> Result<Vec<u8>, AuditError> {
-    let too_big = || {
-        AuditError::BackendNotAvailable(format!("{what} is larger than {limit} bytes"))
-    };
-    if response
-        .content_length()
-        .is_some_and(|n| n > limit as u64)
-    {
+    let too_big =
+        || AuditError::BackendNotAvailable(format!("{what} is larger than {limit} bytes"));
+    if response.content_length().is_some_and(|n| n > limit as u64) {
         return Err(too_big());
     }
     let mut body = Vec::new();
@@ -461,12 +457,16 @@ pub(crate) async fn list_objects(
                 "more than {MAX_LISTED_KEYS} objects start with '{prefix}'"
             )));
         }
-        let truncated = xml_values(&page, "IsTruncated")?.first().map(String::as_str)
+        let truncated = xml_values(&page, "IsTruncated")?
+            .first()
+            .map(String::as_str)
             == Some("true");
         if !truncated {
             return Ok(keys);
         }
-        let next = xml_values(&page, "NextContinuationToken")?.into_iter().next();
+        let next = xml_values(&page, "NextContinuationToken")?
+            .into_iter()
+            .next();
         match next {
             Some(next) if Some(&next) != token.as_ref() => token = Some(next),
             _ => {
@@ -705,7 +705,11 @@ pub(crate) mod fake_s3 {
                 .unwrap_or("")
                 .to_string()
         };
-        let region = field("Credential").split('/').nth(2).unwrap_or("").to_string();
+        let region = field("Credential")
+            .split('/')
+            .nth(2)
+            .unwrap_or("")
+            .to_string();
         let signed: Vec<(String, String)> = field("SignedHeaders")
             .split(';')
             .map(|name| {
@@ -733,12 +737,17 @@ pub(crate) mod fake_s3 {
     }
 
     fn escape(text: &str) -> String {
-        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
     }
 
     fn handle(store: &Store, page_size: usize, request: Request) -> (&'static str, Vec<u8>) {
         if !signature_holds(&request) {
-            return ("403 Forbidden", b"<Error><Code>SignatureDoesNotMatch</Code></Error>".to_vec());
+            return (
+                "403 Forbidden",
+                b"<Error><Code>SignatureDoesNotMatch</Code></Error>".to_vec(),
+            );
         }
         let path = request.path.trim_start_matches('/');
         let (bucket, key) = path.split_once('/').unwrap_or((path, ""));
@@ -751,7 +760,10 @@ pub(crate) mod fake_s3 {
             }
             ("GET", false) => match store.get(&(bucket, key)) {
                 Some(body) => ("200 OK", body.clone()),
-                None => ("404 Not Found", b"<Error><Code>NoSuchKey</Code></Error>".to_vec()),
+                None => (
+                    "404 Not Found",
+                    b"<Error><Code>NoSuchKey</Code></Error>".to_vec(),
+                ),
             },
             ("GET", true) => {
                 let params: BTreeMap<String, String> = request
@@ -764,10 +776,15 @@ pub(crate) mod fake_s3 {
                     return ("400 Bad Request", Vec::new());
                 }
                 let prefix = params.get("prefix").cloned().unwrap_or_default();
-                let after = params.get("continuation-token").cloned().unwrap_or_default();
+                let after = params
+                    .get("continuation-token")
+                    .cloned()
+                    .unwrap_or_default();
                 let keys: Vec<&String> = store
                     .keys()
-                    .filter(|(b, k)| *b == bucket && k.starts_with(&prefix) && k.as_str() > after.as_str())
+                    .filter(|(b, k)| {
+                        *b == bucket && k.starts_with(&prefix) && k.as_str() > after.as_str()
+                    })
                     .map(|(_, k)| k)
                     .collect();
                 let page = &keys[..keys.len().min(page_size)];
@@ -934,9 +951,16 @@ mod tests {
     #[test]
     fn query_components_encode_everything_but_unreserved_characters() {
         assert_eq!(encode_query_component("a-b_c.d~e"), "a-b_c.d~e");
-        assert_eq!(encode_query_component("logs/2026 x+y"), "logs%2F2026%20x%2By");
         assert_eq!(
-            canonical_query(&[("prefix", "a/"), ("list-type", "2"), ("continuation-token", "t=1")]),
+            encode_query_component("logs/2026 x+y"),
+            "logs%2F2026%20x%2By"
+        );
+        assert_eq!(
+            canonical_query(&[
+                ("prefix", "a/"),
+                ("list-type", "2"),
+                ("continuation-token", "t=1")
+            ]),
             "continuation-token=t%3D1&list-type=2&prefix=a%2F"
         );
     }
@@ -965,16 +989,24 @@ mod tests {
             key,
         };
         for key in ["logs/a 1", "logs/b+2", "logs/c&3", "logs/d", "other/e"] {
-            put_object(&client, &credentials, &at(key), key.as_bytes().to_vec(), &[])
-                .await
-                .unwrap();
+            put_object(
+                &client,
+                &credentials,
+                &at(key),
+                key.as_bytes().to_vec(),
+                &[],
+            )
+            .await
+            .unwrap();
         }
         let keys = list_objects(&client, &credentials, &at(""), "logs/")
             .await
             .unwrap();
         assert_eq!(keys, ["logs/a 1", "logs/b+2", "logs/c&3", "logs/d"]);
         assert_eq!(
-            get_object(&client, &credentials, &at("logs/c&3"), 100).await.unwrap(),
+            get_object(&client, &credentials, &at("logs/c&3"), 100)
+                .await
+                .unwrap(),
             b"logs/c&3"
         );
         let err = get_object(&client, &credentials, &at("logs/c&3"), 4)
@@ -987,7 +1019,9 @@ mod tests {
         assert!(err.to_string().contains("404"), "{err}");
 
         let wrong = Credentials::new("AKIDTEST", "wrong", None);
-        let err = list_objects(&client, &wrong, &at(""), "logs/").await.unwrap_err();
+        let err = list_objects(&client, &wrong, &at(""), "logs/")
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("403"), "{err}");
     }
 }

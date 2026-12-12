@@ -32,7 +32,7 @@
 use crate::audit::sigv4::{self, Credentials, ObjectTarget};
 use crate::audit::{AuditBackend, AuditEntry, AuditError};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{btree_map, BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -429,6 +429,9 @@ pub struct MultiRegionS3Backend {
     max_cache_size: usize,
     /// Last flush timestamp
     last_flush: Arc<RwLock<SystemTime>>,
+    /// When the last consistency check ran (Unix seconds), and whether
+    /// the regions agreed.
+    last_consistency: Arc<RwLock<Option<(u64, bool)>>>,
 }
 
 impl MultiRegionS3Backend {
@@ -465,6 +468,7 @@ impl MultiRegionS3Backend {
             local_cache: Arc::new(RwLock::new(Vec::new())),
             max_cache_size: 10000,
             last_flush: Arc::new(RwLock::new(SystemTime::now())),
+            last_consistency: Arc::new(RwLock::new(None)),
         })
     }
 
@@ -497,16 +501,17 @@ impl MultiRegionS3Backend {
             .map(|r| r.region.clone())
             .unwrap_or_default();
 
+        let last_consistency = self.last_consistency.read().ok().and_then(|last| *last);
         MultiRegionStatus {
             active_primary,
             original_primary: original_primary.clone(),
             is_failover: self.is_in_failover(),
             region_health: health,
             replication_status: Vec::new(), // Would be populated by monitoring
-            last_consistency_check: None,
-            // No consistency check has passed: none can run yet. This
-            // used to say `true`.
-            consistency_ok: false,
+            last_consistency_check: last_consistency.map(|(at, _)| at),
+            // Only a check that ran and found the regions in agreement
+            // counts. This used to say `true` with no check.
+            consistency_ok: last_consistency.is_some_and(|(_, ok)| ok),
             total_entries: self.entry_counter.load(Ordering::SeqCst),
         }
     }
@@ -938,19 +943,198 @@ impl MultiRegionS3Backend {
         }
     }
 
-    /// Checks that the regions hold the same entries.
+    /// Reads every region back and compares the entries they hold.
+    ///
+    /// Each region's bucket is listed under its `key_prefix`, and every
+    /// object named `audit_*.jsonl` or `audit_*.jsonl.gz` there is read and
+    /// parsed. An entry is known by its id; two copies of an id with
+    /// different hashes are a conflict, in one region or across regions.
+    /// An id that some region holds and another lacks is missing from the
+    /// one that lacks it.
+    ///
+    /// In active-passive and primary-only modes VAK writes only the active
+    /// primary, so the replicas hold entries only if S3 replication copies
+    /// them; without it they are reported missing. The check reads every
+    /// object under each prefix, so its cost grows with the archive.
     ///
     /// # Errors
     ///
-    /// Always, for now: reading regions back isn't implemented (finding
-    /// K12). Uploads are signed, but nothing lists or reads the stored
-    /// objects. This used to return `Ok(true)` without looking at any
-    /// region.
+    /// [`AuditError::BackendNotAvailable`], naming the region (and object),
+    /// if a region can't be listed or read, an object is too large, or an
+    /// object isn't gzip or JSONL of audit entries. Nothing is compared
+    /// then.
+    pub async fn consistency_report(&self) -> Result<ConsistencyReport, AuditError> {
+        let mut held: Vec<(String, BTreeMap<u64, String>)> = Vec::new();
+        let mut conflicting = BTreeSet::new();
+        for region in self.config.all_regions() {
+            let mut ids = BTreeMap::new();
+            for entry in self.read_region(region).await? {
+                match ids.entry(entry.id) {
+                    btree_map::Entry::Vacant(slot) => {
+                        slot.insert(entry.hash);
+                    }
+                    btree_map::Entry::Occupied(slot) => {
+                        if *slot.get() != entry.hash {
+                            conflicting.insert(entry.id);
+                        }
+                    }
+                }
+            }
+            held.push((region.region.clone(), ids));
+        }
+
+        let mut every: BTreeMap<u64, &str> = BTreeMap::new();
+        for (_, ids) in &held {
+            for (id, hash) in ids {
+                match every.entry(*id) {
+                    btree_map::Entry::Vacant(slot) => {
+                        slot.insert(hash);
+                    }
+                    btree_map::Entry::Occupied(slot) => {
+                        if *slot.get() != hash {
+                            conflicting.insert(*id);
+                        }
+                    }
+                }
+            }
+        }
+        let missing = held
+            .iter()
+            .flat_map(|(region, ids)| {
+                every
+                    .keys()
+                    .filter(|id| !ids.contains_key(id))
+                    .map(move |id| (region.clone(), *id))
+            })
+            .collect();
+
+        Ok(ConsistencyReport {
+            entries: held
+                .iter()
+                .map(|(region, ids)| (region.clone(), ids.len()))
+                .collect(),
+            missing,
+            conflicting: conflicting.into_iter().collect(),
+        })
+    }
+
+    /// Whether every region holds the same entries, by
+    /// [`consistency_report`](Self::consistency_report). The result shows
+    /// in [`get_status`](Self::get_status).
+    ///
+    /// # Errors
+    ///
+    /// As [`consistency_report`](Self::consistency_report). A check that
+    /// fails leaves the last result as it was.
     pub async fn check_consistency(&self) -> Result<bool, AuditError> {
-        Err(AuditError::BackendNotAvailable(
-            "cross-region consistency checks aren't implemented: regions aren't read back"
-                .to_string(),
-        ))
+        let consistent = self.consistency_report().await?.is_consistent();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if let Ok(mut last) = self.last_consistency.write() {
+            *last = Some((now, consistent));
+        }
+        Ok(consistent)
+    }
+
+    /// Every entry stored in `region`, in key order.
+    async fn read_region(&self, region: &RegionConfig) -> Result<Vec<AuditEntry>, AuditError> {
+        let name = &region.region;
+        let in_region = |e: AuditError| match e {
+            AuditError::BackendNotAvailable(detail) => {
+                AuditError::BackendNotAvailable(format!("region {name}: {detail}"))
+            }
+            other => AuditError::BackendNotAvailable(format!("region {name}: {other}")),
+        };
+        let credentials = Credentials::resolve(
+            region.access_key_id.as_deref(),
+            region.secret_access_key.as_deref(),
+            region.session_token.as_deref(),
+        )
+        .map_err(in_region)?;
+        let target = |key| ObjectTarget {
+            endpoint: region.endpoint_url.as_deref(),
+            bucket: &region.bucket,
+            region: name,
+            key,
+        };
+        let keys = sigv4::list_objects(&self.client, &credentials, &target(""), &region.key_prefix)
+            .await
+            .map_err(in_region)?;
+
+        let mut entries = Vec::new();
+        for key in keys.iter().filter(|key| is_audit_object(key)) {
+            let body =
+                sigv4::get_object(&self.client, &credentials, &target(key), MAX_OBJECT_BYTES)
+                    .await
+                    .map_err(in_region)?;
+            let bad = |detail: String| {
+                AuditError::BackendNotAvailable(format!("region {name}: object {key}: {detail}"))
+            };
+            let text = if key.ends_with(".gz") {
+                gunzip(&body).map_err(bad)?
+            } else {
+                body
+            };
+            let text = String::from_utf8(text).map_err(|_| bad("isn't UTF-8".to_string()))?;
+            for (n, line) in text.lines().enumerate() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let entry: AuditEntry = serde_json::from_str(line)
+                    .map_err(|e| bad(format!("line {} isn't an audit entry: {e}", n + 1)))?;
+                entries.push(entry);
+            }
+        }
+        Ok(entries)
+    }
+}
+
+/// The largest archive object a consistency check reads, as stored.
+const MAX_OBJECT_BYTES: usize = 64 * 1024 * 1024;
+
+/// The largest archive object a consistency check reads, decompressed.
+const MAX_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Whether `key` names an object this backend writes:
+/// `…/audit_*.jsonl` or `…/audit_*.jsonl.gz`.
+fn is_audit_object(key: &str) -> bool {
+    let name = key.rsplit('/').next().unwrap_or(key);
+    name.starts_with("audit_") && (name.ends_with(".jsonl") || name.ends_with(".jsonl.gz"))
+}
+
+/// `data` gunzipped, refused past [`MAX_DECOMPRESSED_BYTES`].
+fn gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(data)
+        .take(MAX_DECOMPRESSED_BYTES + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("isn't gzip: {e}"))?;
+    if out.len() as u64 > MAX_DECOMPRESSED_BYTES {
+        return Err(format!(
+            "is larger than {MAX_DECOMPRESSED_BYTES} bytes decompressed"
+        ));
+    }
+    Ok(out)
+}
+
+/// What [`MultiRegionS3Backend::consistency_report`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsistencyReport {
+    /// Distinct entries read from each region, by region name.
+    pub entries: BTreeMap<String, usize>,
+    /// Entries a region lacks that another holds, as (region, entry id).
+    pub missing: Vec<(String, u64)>,
+    /// Ids stored with different hashes, in one region or across regions.
+    pub conflicting: Vec<u64>,
+}
+
+impl ConsistencyReport {
+    /// Whether no entry is missing or conflicting.
+    pub fn is_consistent(&self) -> bool {
+        self.missing.is_empty() && self.conflicting.is_empty()
     }
 }
 
@@ -1078,6 +1262,7 @@ impl AuditBackend for MultiRegionS3Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audit::sigv4::fake_s3::FakeS3;
     use crate::audit::AuditDecision;
 
     fn create_test_entry(id: u64, agent_id: &str) -> AuditEntry {
@@ -1355,9 +1540,11 @@ mod tests {
             .await
             .flush()
             .is_ok());
+        let err = backend.check_consistency().await.unwrap_err();
         assert!(
-            backend.check_consistency().await.is_err(),
-            "it used to answer Ok(true) without reading any region"
+            err.to_string().contains("region us-east-1"),
+            "an unreachable region fails the check; it used to answer Ok(true) \
+             without reading any region: {err}"
         );
         let _ = backend.flush_async().await;
         let status = backend.get_status();
@@ -1385,5 +1572,122 @@ mod tests {
         backend.failback().await.unwrap();
         assert!(!backend.is_in_failover());
         assert_eq!(backend.active_primary_region(), "us-east-1");
+    }
+
+    async fn on_fake_s3(mode: ReplicationMode) -> (MultiRegionS3Backend, FakeS3, FakeS3) {
+        let (primary, replica) = (FakeS3::start(2).await, FakeS3::start(2).await);
+        let mut backend = at(mode, &primary.endpoint, &replica.endpoint).await;
+        for i in 2..5 {
+            backend.append(&create_test_entry(i, "agent")).unwrap();
+        }
+        (backend, primary, replica)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_regions_that_hold_the_same_entries_are_consistent() {
+        let (backend, primary, replica) = on_fake_s3(ReplicationMode::ActiveActive).await;
+        backend.flush_async().await.unwrap();
+        // A second flush, so a listing spans more than one page.
+        let mut backend = backend;
+        for i in 5..9 {
+            backend.append(&create_test_entry(i, "agent")).unwrap();
+        }
+        backend.flush_async().await.unwrap();
+        // Other objects, under the prefix or not, are left alone.
+        primary.put(
+            "primary",
+            "audit-logs/notes.txt",
+            b"not an archive".to_vec(),
+        );
+        primary.put("primary", "elsewhere/audit_1_1.jsonl", b"not read".to_vec());
+        assert!(!backend.get_status().consistency_ok, "no check has run");
+
+        let report = backend.consistency_report().await.unwrap();
+        assert!(report.is_consistent(), "{report:?}");
+        assert_eq!(report.entries["us-east-1"], 9);
+        assert_eq!(report.entries["eu-west-1"], 9);
+        assert!(backend.check_consistency().await.unwrap());
+        let status = backend.get_status();
+        assert!(status.consistency_ok);
+        assert!(status.last_consistency_check.is_some());
+        assert_eq!(replica.keys("replica").len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_a_region_missing_an_object_or_holding_another_hash_is_reported() {
+        let (backend, primary, replica) = on_fake_s3(ReplicationMode::ActiveActive).await;
+        backend.flush_async().await.unwrap();
+        let key = replica.keys("replica").remove(0);
+        replica.remove("replica", &key);
+        let report = backend.consistency_report().await.unwrap();
+        assert!(!report.is_consistent());
+        assert_eq!(report.entries["eu-west-1"], 0);
+        let missing: Vec<u64> = report.missing.iter().map(|(_, id)| *id).collect();
+        assert_eq!(missing, [0, 1, 2, 3, 4]);
+        assert!(report
+            .missing
+            .iter()
+            .all(|(region, _)| region == "eu-west-1"));
+        assert!(!backend.check_consistency().await.unwrap());
+        assert!(!backend.get_status().consistency_ok);
+
+        // Put a copy back with one entry's hash changed.
+        let key = primary.keys("primary").remove(0);
+        let text = gunzip(&primary.get("primary", &key).unwrap()).unwrap();
+        let text = String::from_utf8(text).unwrap().replace("hash_3", "forged");
+        replica.put("replica", "audit-logs/audit_copy.jsonl", text.into_bytes());
+        let report = backend.consistency_report().await.unwrap();
+        assert_eq!(report.conflicting, [3]);
+        assert!(report.missing.is_empty(), "{report:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_replicas_vak_does_not_write_show_as_missing() {
+        let (backend, _primary, replica) = on_fake_s3(ReplicationMode::PrimaryOnly).await;
+        backend.flush_async().await.unwrap();
+        assert!(replica.keys("replica").is_empty());
+        let report = backend.consistency_report().await.unwrap();
+        assert_eq!(report.missing.len(), 5, "{report:?}");
+        assert!(!backend.check_consistency().await.unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_an_unreadable_object_fails_the_check_and_names_it() {
+        let (backend, _primary, replica) = on_fake_s3(ReplicationMode::ActiveActive).await;
+        backend.flush_async().await.unwrap();
+        backend.check_consistency().await.unwrap();
+        replica.put(
+            "replica",
+            "audit-logs/audit_bad.jsonl.gz",
+            b"not gzip".to_vec(),
+        );
+        let err = backend.check_consistency().await.unwrap_err().to_string();
+        assert!(err.contains("region eu-west-1"), "{err}");
+        assert!(err.contains("audit_bad.jsonl.gz"), "{err}");
+        assert!(
+            backend.get_status().consistency_ok,
+            "a check that fails leaves the last result"
+        );
+        replica.remove("replica", "audit-logs/audit_bad.jsonl.gz");
+        replica.put(
+            "replica",
+            "audit-logs/audit_text.jsonl",
+            b"{\"id\": 1}\n".to_vec(),
+        );
+        let err = backend.consistency_report().await.unwrap_err().to_string();
+        assert!(
+            err.contains("audit_text.jsonl") && err.contains("line 1"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn test_only_archive_objects_are_read_and_gzip_is_capped() {
+        assert!(is_audit_object("logs/2026/12/12/audit_1_0.jsonl.gz"));
+        assert!(is_audit_object("audit_1_0.jsonl"));
+        assert!(!is_audit_object("logs/notes.jsonl"));
+        assert!(!is_audit_object("logs/audit_1_0.json"));
+        assert!(!is_audit_object("logs/audit_1/other.jsonl"));
+        assert!(gunzip(b"plain").is_err());
     }
 }
