@@ -116,6 +116,11 @@ pytest python/tests/
 cargo bench
 ```
 
+Code that reads untrusted input (proofs, receipts, audit log files, MCP
+messages, YAML config) also has randomized tests in `tests/untrusted_input.rs`
+and `tests/mcp_untrusted_input.rs`, and fuzz targets in `fuzz/` that run every
+night. See [fuzz/README.md](fuzz/README.md) to run them yourself.
+
 ## Architecture Overview
 
 For the full architecture documentation, see [ARCHITECTURE.md](ARCHITECTURE.md). For the complete API reference, see [API.md](API.md).
