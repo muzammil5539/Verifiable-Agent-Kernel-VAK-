@@ -351,13 +351,18 @@ The built-in guards are turned on in configuration
 |---|---|---|
 | `policy.constitution: true` | Constitution | A fixed set of rules, such as refusing to disable the audit log or bypass policy. |
 | `policy.datalog: true` | Datalog safety rules | Needs the `reasoner` feature. |
+| `policy.argument_limits: limits.yaml` | Argument limits | Per-tool limits on a call's arguments, checked in Rust ([ADR 0025](adr/0025-high-risk-calls-are-checked-against-argument-limits-in-rust.md)). Needs `reasoner`. |
 | `policy.prompt_injection: {...}` | Prompt-injection detector | Needs `reasoner`. A regex heuristic, not a guarantee. |
 
 `policy.min_assurance` can require that a tool's calls pass a guard of a
-given strength. None of the built-in guards ever passes a call (they deny or
-abstain), so a floor needs a guard you write yourself and add with
-`KernelBuilder::with_guard`
+given strength
 ([ADR 0013](adr/0013-guards-narrow-allowed-calls-and-policy-can-require-their-assurance.md)).
+Two built-in guards can pass a call: the argument-limits guard passes one that
+meets every limit for its tool, which meets a `checked` floor, and the Datalog
+guard passes one whose targets a permit covers, which meets `enforced`
+([ADR 0022](adr/0022-the-datalog-guard-passes-what-a-permit-covers.md)). The
+constitution and prompt-injection guards never pass. For anything else, a
+floor needs a guard you write yourself and add with `KernelBuilder::with_guard`.
 
 A guard you write can answer `GuardVerdict::limit(bytes, reason)` to let a
 call through under a memory limit, say a smaller one for a call with a large

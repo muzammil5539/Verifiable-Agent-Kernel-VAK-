@@ -82,4 +82,5 @@ in arguments, so an argument of `0.0` can't slip past `NOT_EQUALS 0`.
   such as checking policies offline (§4.1 of the architecture document).
 - The PRM, an LLM judge, stays off the path too. A score is a signal, not a check.
 - Numbers are compared as `f64`, so integer bounds beyond 2^53 lose precision.
-- A guard can only refuse a call; it can't rewrite or tighten one.
+- The guard passes or refuses. It sets no memory limit, though a guard can now let a
+  call through under one.
