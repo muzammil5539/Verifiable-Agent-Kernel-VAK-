@@ -357,6 +357,7 @@ mod state_memory_tests {
     }
 
     /// TST-002: Test that secret scrubber redacts sensitive data.
+    #[cfg(feature = "secret-scrubbing")]
     #[test]
     fn test_secret_scrubber_containment() {
         use vak::memory::{ScrubberConfig, SecretScrubber};

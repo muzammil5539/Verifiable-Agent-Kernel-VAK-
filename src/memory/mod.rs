@@ -12,7 +12,8 @@
 //! - IPFS-Lite: Content-addressable storage (MEM-006)
 //! - Persistent Storage: File and database backends (INF-001)
 //! - Snapshot Backend: Persistent storage for memory snapshots (Issue #11)
-//! - Secret Scrubber: Automatic redaction of sensitive data (MEM-006)
+//! - Secret Scrubber: Redaction of secrets in text you pass it (feature
+//!   `secret-scrubbing`; the kernel doesn't call it)
 //! - Cryptographic Receipts: Verifiable execution proofs (MEM-004)
 //! - Sparse Merkle Trees: Efficient inclusion proofs (MEM-002)
 //! - Content-Addressable Storage: Hash-based blob storage (MEM-003)
@@ -24,6 +25,7 @@ pub mod knowledge_graph;
 pub mod merkle_dag;
 pub mod migrations;
 pub mod receipts;
+#[cfg(feature = "secret-scrubbing")]
 pub mod secret_scrubber;
 pub mod snapshot_backend;
 pub mod sparse_merkle;
@@ -69,6 +71,7 @@ pub use receipts::{
     ReceiptResult, StepType,
 };
 
+#[cfg(feature = "secret-scrubbing")]
 pub use secret_scrubber::{
     PatternType, ScrubReport, ScrubberConfig, ScrubberError, ScrubberResult, SecretDetection,
     SecretScrubber, SENSITIVE_KEYS,

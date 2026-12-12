@@ -204,6 +204,10 @@ memory = ["llm", "dep:petgraph"]
 reasoner = ["llm", "dep:ascent"]
 # Zero-knowledge proof prototypes. Not a sound proof system (finding V1).
 experimental-zk = ["reasoner"]
+# vak::memory::SecretScrubber, which redacts secrets from text and JSON you
+# pass it. Nothing in the kernel calls it: tool calls and the audit log are
+# not scrubbed. Off by default until something on the kernel's path uses it.
+secret-scrubbing = ["memory"]
 # Multi-agent voting, consensus and the in-process A2A bus.
 swarm = []
 # LangChain and AutoGPT adapters and the MCP server. They embed the reasoner.
@@ -224,6 +228,7 @@ full = [
     "wasm",
     "llm",
     "memory",
+    "secret-scrubbing",
     "reasoner",
     "experimental-zk",
     "swarm",

@@ -1,16 +1,17 @@
 //! Secret Scrubbing Module (MEM-006)
 //!
-//! Provides automatic detection and redaction of sensitive patterns in memory
-//! snapshots, logs, and exported data. Prevents accidental exposure of API keys,
-//! passwords, tokens, and other secrets.
+//! Detects and redacts secrets (API keys, passwords, tokens and the like) in
+//! text, JSON values and string maps that you pass it.
+//!
+//! Built with the `secret-scrubbing` feature. Nothing in the kernel calls it:
+//! tool calls, memory tiers and the audit log are not scrubbed. Call it
+//! yourself on anything you are about to store or log.
 //!
 //! # Overview
 //!
-//! Secret scrubbing enables:
 //! - Pattern-based detection of common secret formats
+//! - Values under sensitive keys (see [`SENSITIVE_KEYS`]) redacted whole
 //! - Configurable redaction strategies
-//! - Pre-persistence scrubbing of memory snapshots
-//! - Audit-safe logging with sensitive data masked
 //!
 //! # Example
 //!
