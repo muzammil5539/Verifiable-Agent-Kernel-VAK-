@@ -30,7 +30,7 @@ This skill provides instructions for generating and maintaining documentation.
 ## Prerequisites
 
 - `rustdoc` (part of Rust toolchain)
-- `mdbook` (optional, for book-style docs): `cargo install mdbook`
+- Node 22 (for the documentation site in `site/`)
 
 ## Instructions
 
@@ -192,14 +192,18 @@ pub enum PolicyError {
 }
 ```
 
-### Building mdBook Documentation
+### Building the documentation site
 
-If using mdBook for extended documentation:
+The site in `site/` is built with Starlight from the Markdown in `docs/`. Edit `docs/`, not `site/src/content/docs/`, which is generated. Add a new page to the sidebar in `site/astro.config.mjs`.
 
 ```bash
-mdbook build docs/
-mdbook serve docs/
+cd site
+npm ci
+npm run dev     # preview at http://localhost:4321
+npm run build   # build and check every internal link
 ```
+
+Diagrams go in ```` ```mermaid ```` blocks, and callouts use GitHub alerts (`> [!NOTE]`, `> [!WARNING]`).
 
 ## Guidelines
 

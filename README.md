@@ -146,7 +146,7 @@ The [status page](https://vak-docs-muzammil-ff21.vercel.app/status/) has the ful
 
 ## Documentation
 
-The [documentation site](https://vak-docs-muzammil-ff21.vercel.app) is built from `docs/` with [mdBook](https://rust-lang.github.io/mdBook/):
+The [documentation site](https://vak-docs-muzammil-ff21.vercel.app) covers:
 
 - **Getting started:** [Installation](https://vak-docs-muzammil-ff21.vercel.app/installation/), [Quick start](https://vak-docs-muzammil-ff21.vercel.app/quickstart/), [How VAK works](https://vak-docs-muzammil-ff21.vercel.app/concepts/)
 - **Guides:** [Policies](https://vak-docs-muzammil-ff21.vercel.app/policies/), [Skills](https://vak-docs-muzammil-ff21.vercel.app/skills/), [Configuration](https://vak-docs-muzammil-ff21.vercel.app/configuration/), [The `vak` command](https://vak-docs-muzammil-ff21.vercel.app/cli/), [Python SDK](https://vak-docs-muzammil-ff21.vercel.app/python-sdk/), [Deploying](https://vak-docs-muzammil-ff21.vercel.app/production-deployment/), [Security hardening](https://vak-docs-muzammil-ff21.vercel.app/security-hardening/), [Troubleshooting](https://vak-docs-muzammil-ff21.vercel.app/troubleshooting/)
