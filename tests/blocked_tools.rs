@@ -84,6 +84,7 @@ impl PolicyDecisionPoint for AllowAll {
         PolicyDecision::Allow {
             reason: "allow-all".to_string(),
             constraints: None,
+            memory_limit_bytes: None,
         }
     }
 

@@ -113,7 +113,7 @@ impl<'a> PolicyRequest<'a> {
 /// impl PolicyDecisionPoint for ReadOnly {
 ///     async fn decide(&self, req: &PolicyRequest<'_>) -> PolicyDecision {
 ///         if req.request.tool_name.starts_with("read_") {
-///             PolicyDecision::Allow { reason: "read-only tool".into(), constraints: None }
+///             PolicyDecision::allow("read-only tool")
 ///         } else {
 ///             PolicyDecision::Deny { reason: "not read-only".into(), violated_policies: None }
 ///         }

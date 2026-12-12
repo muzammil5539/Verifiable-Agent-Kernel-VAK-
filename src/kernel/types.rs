@@ -193,7 +193,11 @@ impl fmt::Display for AuditId {
 /// let decision = PolicyDecision::Allow {
 ///     reason: "Agent has required permissions".to_string(),
 ///     constraints: Some(vec!["max_tokens:1000".to_string()]),
+///     memory_limit_bytes: Some(16 * 1024 * 1024),
 /// };
+/// assert_eq!(decision, PolicyDecision::allow("Agent has required permissions")
+///     .with_constraints(vec!["max_tokens:1000".to_string()])
+///     .with_memory_limit(16 * 1024 * 1024));
 ///
 /// match decision {
 ///     PolicyDecision::Allow { reason, .. } => println!("Allowed: {}", reason),
@@ -211,6 +215,13 @@ pub enum PolicyDecision {
         /// Optional constraints that must be applied during execution.
         #[serde(skip_serializing_if = "Option::is_none")]
         constraints: Option<Vec<String>>,
+        /// A memory limit the policy sets for this call, in bytes. The
+        /// kernel runs the call under the smallest of this, the call's own
+        /// [`ToolRequest::memory_limit_bytes`], the skill's manifest and the
+        /// sandbox's limit. A tool that runs in the kernel's own process
+        /// can't hold a limit, so a call to one is refused instead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory_limit_bytes: Option<u64>,
     },
 
     /// The action is explicitly denied.
@@ -230,6 +241,49 @@ pub enum PolicyDecision {
 }
 
 impl PolicyDecision {
+    /// An allow with no constraints and no memory limit.
+    #[must_use]
+    pub fn allow(reason: impl Into<String>) -> Self {
+        PolicyDecision::Allow {
+            reason: reason.into(),
+            constraints: None,
+            memory_limit_bytes: None,
+        }
+    }
+
+    /// The same decision with `constraints`, if it is an allow.
+    #[must_use]
+    pub fn with_constraints(mut self, list: Vec<String>) -> Self {
+        if let PolicyDecision::Allow { constraints, .. } = &mut self {
+            *constraints = Some(list);
+        }
+        self
+    }
+
+    /// The same decision with a memory limit of `bytes`, if it is an
+    /// allow. A limit it already has is kept if it is smaller.
+    #[must_use]
+    pub fn with_memory_limit(mut self, bytes: u64) -> Self {
+        if let PolicyDecision::Allow {
+            memory_limit_bytes, ..
+        } = &mut self
+        {
+            *memory_limit_bytes = Some(memory_limit_bytes.map_or(bytes, |limit| limit.min(bytes)));
+        }
+        self
+    }
+
+    /// The memory limit an allow sets, in bytes, if it sets one.
+    #[must_use]
+    pub fn memory_limit_bytes(&self) -> Option<u64> {
+        match self {
+            PolicyDecision::Allow {
+                memory_limit_bytes, ..
+            } => *memory_limit_bytes,
+            _ => None,
+        }
+    }
+
     /// Returns `true` if the decision allows the action.
     #[must_use]
     pub fn is_allowed(&self) -> bool {
@@ -888,6 +942,7 @@ mod tests {
         let allow = PolicyDecision::Allow {
             reason: "test".to_string(),
             constraints: None,
+            memory_limit_bytes: None,
         };
         assert!(allow.is_allowed());
         assert!(!allow.is_denied());
@@ -917,6 +972,7 @@ mod tests {
             PolicyDecision::Allow {
                 reason: "test".to_string(),
                 constraints: None,
+                memory_limit_bytes: None,
             },
         );
         assert!(entry.verify_integrity());

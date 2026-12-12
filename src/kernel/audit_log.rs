@@ -718,6 +718,7 @@ mod tests {
             PolicyDecision::Allow {
                 reason: "test".to_string(),
                 constraints: None,
+                memory_limit_bytes: None,
             },
         )
     }

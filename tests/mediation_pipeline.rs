@@ -215,6 +215,7 @@ impl PolicyDecisionPoint for AllowAll {
         PolicyDecision::Allow {
             reason: "allow-all".to_string(),
             constraints: None,
+            memory_limit_bytes: None,
         }
     }
 
@@ -384,6 +385,7 @@ impl PolicyDecisionPoint for PaymentsTeamOnly {
             PolicyDecision::Allow {
                 reason: "payments team".to_string(),
                 constraints: None,
+                memory_limit_bytes: None,
             }
         } else {
             PolicyDecision::Deny {

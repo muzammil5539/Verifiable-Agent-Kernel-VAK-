@@ -321,6 +321,7 @@ fn bench_policy_decision_checks(c: &mut Criterion) {
     let allow = PolicyDecision::Allow {
         reason: "Authorized".to_string(),
         constraints: None,
+        memory_limit_bytes: None,
     };
     let deny = PolicyDecision::Deny {
         reason: "Unauthorized".to_string(),

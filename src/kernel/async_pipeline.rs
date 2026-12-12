@@ -44,6 +44,7 @@
 //!     |agent, req| PolicyDecision::Allow {
 //!         reason: "allowed".to_string(),
 //!         constraints: None,
+//!         memory_limit_bytes: None,
 //!     },
 //! ).await?;
 //!
@@ -917,6 +918,7 @@ mod tests {
             PolicyDecision::Allow {
                 reason: "Test".to_string(),
                 constraints: None,
+                memory_limit_bytes: None,
             }
         };
 
@@ -941,6 +943,7 @@ mod tests {
             PolicyDecision::Allow {
                 reason: "Allowed".to_string(),
                 constraints: None,
+                memory_limit_bytes: None,
             }
         };
 
@@ -1026,6 +1029,7 @@ mod tests {
             PolicyDecision::Allow {
                 reason: "Allowed".to_string(),
                 constraints: None,
+                memory_limit_bytes: None,
             }
         };
 

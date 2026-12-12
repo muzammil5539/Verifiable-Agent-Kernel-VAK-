@@ -17,6 +17,7 @@ fn allow() -> PolicyDecision {
     PolicyDecision::Allow {
         reason: "ok".to_string(),
         constraints: None,
+        memory_limit_bytes: None,
     }
 }
 

@@ -497,6 +497,7 @@ mod tests {
         let allow = PolicyDecision::Allow {
             reason: "test".to_string(),
             constraints: None,
+            memory_limit_bytes: None,
         };
         let rm = ToolRequest::new("rm", serde_json::json!({}));
         let echo = ToolRequest::new("echo", serde_json::json!({}));
