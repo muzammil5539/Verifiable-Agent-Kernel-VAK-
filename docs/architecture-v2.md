@@ -1,5 +1,11 @@
 # VAK v2: a research-grounded architecture for the agent kernel library
 
+> **About this page.** This is the design document the 0.4.0 kernel was built
+> from. Its findings (K1, K2, ...) record what the code did when each was
+> written, and many have since been fixed. For what ships today, read
+> [How VAK works](concepts.md) and the [status page](status.md), which are
+> kept current.
+
 Status: proposed (October 2026), revised as v2.1. Supersedes the "Technical Architecture"
 section of `docs/archive/blue-ocean-opportunity.md` where they conflict. The decision records are
 `docs/adr/0002-reference-monitor-core-with-ports-and-transparency-log.md` and, for the

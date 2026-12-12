@@ -24,7 +24,7 @@
 
 # Design
 
-- [Architecture](architecture-v2.md)
+- [Design rationale](architecture-v2.md)
 - [Decision records](adr/README.md)
   - [0001 Cedar enforcer is the policy decision point](adr/0001-cedar-enforcer-is-the-kernel-policy-decision-point.md)
   - [0002 Reference monitor core, ports and transparency log](adr/0002-reference-monitor-core-with-ports-and-transparency-log.md)
