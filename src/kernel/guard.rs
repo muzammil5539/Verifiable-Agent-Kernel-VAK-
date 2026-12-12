@@ -4,8 +4,9 @@
 //! allows a call, [`Kernel::execute`](super::Kernel::execute) runs the
 //! registered [`Guard`]s in order, stopping at the first refusal, before it
 //! records the decision. A guard can only
-//! narrow: it passes, abstains, denies, or asks for human approval. It can
-//! never turn a denial into an allow. See `docs/adr/0013`.
+//! narrow: it passes, lets the call through under a memory limit, abstains,
+//! denies, or asks for human approval. It can never turn a denial into an
+//! allow, or loosen a limit. See `docs/adr/0013`.
 //!
 //! Each guard declares an [`Assurance`] level, the strength of what it
 //! checks. A heuristic guard, such as an LLM judge, can add denials. But
@@ -118,9 +119,23 @@ impl<'a> GuardRequest<'a> {
 #[serde(tag = "verdict", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum GuardVerdict {
-    /// The guard checked the call and found nothing wrong. Only a pass
-    /// counts toward `policy.min_assurance`.
+    /// The guard checked the call and found nothing wrong. Only a pass, or
+    /// a [`GuardVerdict::Limit`], counts toward `policy.min_assurance`.
     Pass,
+    /// The guard checked the call and lets it through, but only under a
+    /// memory limit. It counts as a pass toward `policy.min_assurance`.
+    ///
+    /// The call runs under the smallest of its own limit, the policy's and
+    /// each guard's, so a guard can tighten a limit but never loosen one.
+    /// Only a WASM skill can hold a per-call limit: the kernel refuses a
+    /// tool that runs in its own process rather than run it without the
+    /// limit.
+    Limit {
+        /// The most linear memory the call may use, in bytes.
+        memory_limit_bytes: u64,
+        /// Why the guard limits the call.
+        reason: String,
+    },
     /// The call is outside what the guard checks. It neither allows nor
     /// denies, and doesn't count toward `policy.min_assurance`.
     Abstain,
@@ -146,6 +161,15 @@ impl GuardVerdict {
         }
     }
 
+    /// A pass under a memory limit of `bytes`, for `reason`.
+    #[must_use]
+    pub fn limit(bytes: u64, reason: impl Into<String>) -> Self {
+        GuardVerdict::Limit {
+            memory_limit_bytes: bytes,
+            reason: reason.into(),
+        }
+    }
+
     /// An escalation for `reason`.
     #[must_use]
     pub fn escalate(reason: impl Into<String>) -> Self {
@@ -154,10 +178,33 @@ impl GuardVerdict {
         }
     }
 
-    /// Whether this verdict lets the call go on: a pass or an abstention.
+    /// Whether this verdict lets the call go on: a pass, a pass under a
+    /// limit, or an abstention.
     #[must_use]
     pub fn lets_through(&self) -> bool {
-        matches!(self, GuardVerdict::Pass | GuardVerdict::Abstain)
+        matches!(
+            self,
+            GuardVerdict::Pass | GuardVerdict::Limit { .. } | GuardVerdict::Abstain
+        )
+    }
+
+    /// Whether the guard checked the call and let it through: a pass or a
+    /// pass under a limit. Only these count toward `policy.min_assurance`.
+    #[must_use]
+    pub fn passes(&self) -> bool {
+        matches!(self, GuardVerdict::Pass | GuardVerdict::Limit { .. })
+    }
+
+    /// The memory limit this verdict sets, if it is a
+    /// [`GuardVerdict::Limit`].
+    #[must_use]
+    pub fn memory_limit_bytes(&self) -> Option<u64> {
+        match self {
+            GuardVerdict::Limit {
+                memory_limit_bytes, ..
+            } => Some(*memory_limit_bytes),
+            _ => None,
+        }
     }
 }
 
@@ -303,12 +350,22 @@ pub struct GuardChecks {
 }
 
 impl GuardChecks {
-    /// Whether a guard of at least `level` passed.
+    /// Whether a guard of at least `level` passed, with or without a limit.
     #[must_use]
     pub fn passed_at(&self, level: Assurance) -> bool {
         self.checks
             .iter()
-            .any(|c| c.verdict == GuardVerdict::Pass && c.assurance >= level)
+            .any(|c| c.verdict.passes() && c.assurance >= level)
+    }
+
+    /// The smallest memory limit any guard set, and the name of the first
+    /// guard that set it, or `None` if no guard set one.
+    #[must_use]
+    pub fn memory_limit(&self) -> Option<(u64, &str)> {
+        self.checks
+            .iter()
+            .filter_map(|c| Some((c.verdict.memory_limit_bytes()?, c.guard.as_str())))
+            .min_by_key(|(bytes, _)| *bytes)
     }
 }
 
@@ -482,6 +539,49 @@ mod tests {
         assert!(checks.passed_at(Assurance::Heuristic));
         assert!(!checks.passed_at(Assurance::Checked));
         assert!(!checks.passed_at(Assurance::Enforced));
+    }
+
+    #[test]
+    fn test_a_limit_is_a_pass_and_the_smallest_wins() {
+        let check = |guard: &str, verdict| GuardCheck {
+            guard: guard.to_string(),
+            assurance: Assurance::Checked,
+            verdict,
+        };
+        let limit = GuardVerdict::limit(1 << 20, "big input");
+        assert!(limit.lets_through());
+        assert!(limit.passes());
+        assert!(!GuardVerdict::Abstain.passes());
+        assert_eq!(limit.memory_limit_bytes(), Some(1 << 20));
+        assert_eq!(GuardVerdict::Pass.memory_limit_bytes(), None);
+
+        let checks = GuardChecks {
+            required: None,
+            checks: vec![
+                check("a", GuardVerdict::limit(8 << 20, "a")),
+                check("b", GuardVerdict::Pass),
+                check("c", GuardVerdict::limit(2 << 20, "c")),
+                check("d", GuardVerdict::limit(2 << 20, "d")),
+            ],
+        };
+        assert!(checks.passed_at(Assurance::Checked));
+        assert_eq!(checks.memory_limit(), Some((2 << 20, "c")));
+
+        let json = serde_json::to_string(&checks.checks[0]).unwrap();
+        assert_eq!(
+            json,
+            r#"{"guard":"a","assurance":"checked","verdict":"limit","memory_limit_bytes":8388608,"reason":"a"}"#
+        );
+        let back: GuardCheck = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, checks.checks[0]);
+        assert_eq!(
+            GuardChecks {
+                required: None,
+                checks: vec![check("b", GuardVerdict::Pass)],
+            }
+            .memory_limit(),
+            None
+        );
     }
 
     #[tokio::test]
