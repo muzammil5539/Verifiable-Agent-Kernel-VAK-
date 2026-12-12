@@ -1,474 +1,221 @@
-# VAK Security Hardening Guide
+# Security hardening
 
-> **Verifiable Agent Kernel (VAK) v1.0** -- Production Security Best Practices
+This page lists what to set, check and watch when VAK guards real agents. It
+assumes you have read [How VAK works](concepts.md), in particular what VAK
+does not protect against.
 
----
+## Checklist
 
-## Table of Contents
+- Policy files are set, and every file loads (`vak check` exits 0 or 3 for the
+  reason you expect, never because a file failed to load).
+- `security.require_registered_agents: true`.
+- `security.blocked_tools` lists every tool that must never run.
+- `audit.log_path` is set, on storage the agent can't write to.
+- The audit key comes from `vak keygen`, is passed with `--key`, and its
+  public key is published somewhere the operator can't change.
+- Signed tree heads are published on a schedule, and receipts are checked
+  against them.
+- `security.trusted_skill_keys` holds only your publishers' keys, and
+  `security.allow_unsigned_skills` is `false`.
+- The host process runs as an unprivileged user with no more network or file
+  access than its tools need.
+- Dependencies are audited (`cargo audit`, `cargo deny check`) when you
+  upgrade.
 
-- [Security Model Overview](#security-model-overview)
-- [Defense in Depth](#defense-in-depth)
-- [Policy Engine Hardening](#policy-engine-hardening)
-- [WASM Sandbox Security](#wasm-sandbox-security)
-- [Audit Log Integrity](#audit-log-integrity)
-- [Cryptographic Configuration](#cryptographic-configuration)
-- [Container Security](#container-security)
-- [Network Security](#network-security)
-- [Secrets Management](#secrets-management)
-- [Supply Chain Security](#supply-chain-security)
-- [Prompt Injection Protection](#prompt-injection-protection)
-- [Rate Limiting and DoS Prevention](#rate-limiting-and-dos-prevention)
-- [Compliance Considerations](#compliance-considerations)
-- [Security Checklist](#security-checklist)
+## Policy
 
----
+**Deny by default.** With policy files, anything no rule permits is refused,
+and that can't be turned off. Without policy files, keep
+`policy.default_decision: deny` and list the tools in
+`security.allowed_tools`.
 
-## Security Model Overview
+**Block what must never run.** `security.blocked_tools` is applied after
+every other decision, whatever the policy engine says
+([ADR 0017](adr/0017-blocked-tools-are-denied-whatever-decides-the-rest.md)).
+Use it for tools that are dangerous for every agent, like a shell.
 
-VAK implements a defense-in-depth security model with multiple layers:
+**Prefer forbid rules for limits.** Forbid rules are checked before permits,
+and a forbid whose condition can't be evaluated still denies. A permit whose
+condition can't be evaluated does not grant. So a mistake in a forbid errs
+towards refusing, and a mistake in a permit does too.
 
+**Check that every file loads.** A policy file that fails to load makes the
+kernel refuse every call. That is safe, but it looks like an outage. Run
+`vak check -c vak.yaml <tool> '{}'` in CI for each config you ship.
+
+**Prove what matters.** For Cedar policy sets, SymCC can prove properties
+such as "no agent without the `payments` role can call `transfer`", and check
+that a change doesn't allow anything the old set refused. See
+[Proving properties of a policy set](policies.md#proving-properties-of-a-policy-set).
+
+**Keep policy files read-only to the agent.** The kernel reads them at start.
+An agent that can write them can change its own permissions at the next
+restart.
+
+YAML rules match on the tool name and on agent and resource attributes. They
+can't read a call's arguments. If a decision depends on arguments, use Cedar,
+which sees them as `context.arguments`, or a guard.
+
+## Agents
+
+Turn on `security.require_registered_agents`. Otherwise an agent the
+registry doesn't know is admitted with an anonymous record and policy
+decides, which is easy to get wrong.
+
+Give each agent its own identity, and grant by attributes such as role
+rather than by agent id, so that a new agent starts with nothing.
+
+`security.enable_rate_limiting` (on by default) gives each agent a token
+bucket of `max_requests_per_minute`. It is charged before policy runs, so an
+agent that probes the policy with refused calls is throttled too. Refusals
+for rate are recorded in the log like any other refusal.
+
+## The audit log
+
+Set `audit.log_path`. Without it the log is in memory and lost when the
+process exits.
+
+**Keep it out of the agent's reach.** Put the file where tools can't write
+it, and back it up. The log is append-only and never rotated, because
+rotation would break its proofs. Plan for its growth: every entry is also
+kept in memory for the life of the process.
+
+**Use a fixed key.** Without `--key`, the kernel makes a new signing key at
+every start, and receipts can't be checked against a key you already trust.
+
+```bash
+vak keygen /etc/vak/audit.key      # prints the public key; publish it
+vak mcp -c /etc/vak/vak.yaml --key /etc/vak/audit.key
 ```
-Agent Request
-     │
-     ▼
-┌─────────────────────┐
-│ Rate Limiter         │ ── Per-agent token bucket
-├─────────────────────┤
-│ Prompt Injection     │ ── Multi-category detection
-│ Detection            │
-├─────────────────────┤
-│ Constitution Check   │ ── Immutable safety principles
-├─────────────────────┤
-│ Policy Engine (ABAC) │ ── Attribute-based access control
-├─────────────────────┤
-│ WASM Sandbox         │ ── Isolated execution with fuel metering
-├─────────────────────┤
-│ Audit Logger         │ ── Hash-chained, signed records
-└─────────────────────┘
+
+The key file is never overwritten. Keep it readable only by the user that
+runs VAK.
+
+**Publish heads.** A signed tree head commits the operator to the log's
+history up to that size. Tampering is detectable only against a head that
+was published before it, so publish heads regularly, somewhere the operator
+can't rewrite:
+
+```bash
+vak audit head --log /var/lib/vak/audit.jsonl --key /etc/vak/audit.key
 ```
 
----
+**Verify.** `vak audit verify` checks the whole log, and
+`vak receipt verify` checks one call's receipt against a public key you
+trust. Both exit non-zero on any mismatch, so they can run in monitoring.
 
-## Defense in Depth
+The log records the tool, the agent, the decision and its reason, and a hash
+of the result. It does not record arguments or results in full.
 
-### Layer 1: Rate Limiting
+## Skills
 
-Prevents resource exhaustion and brute-force attempts.
+Skills run in Wasmtime with a memory limit (`resources.max_memory_mb`), a
+fuel budget, and a wall-clock deadline (`max_execution_time`). They link no
+host functions, so they can't reach files, the network or the environment.
+
+- Sign every skill. A skill loads only if its manifest is signed by a key in
+  `security.trusted_skill_keys`, and the signature covers the module's hash.
+- Keep `allow_unsigned_skills: false` outside development.
+- Keep publisher secret keys off the machine that runs the kernel.
+- Set `security.skills_path` explicitly, so the kernel doesn't pick up
+  `VAK_SKILLS_PATH`, `.github/skills` or `skills` from its working directory.
+
+Host tools, registered in Rust or with Python `register_tool`, run in your
+process with your process's rights. Use them only for code you trust, and
+use skills for code you don't.
+
+## Guards
+
+Guards run after policy allows a call. They can only deny or abstain, and a
+guard that panics or times out counts as a denial.
+
+| Guard | Setting | Assurance |
+|---|---|---|
+| Constitution | `policy.constitution: true` | enforced |
+| Datalog safety rules | `policy.datalog: true` (`reasoner` feature) | enforced |
+| Prompt injection | `policy.prompt_injection: {...}` (`reasoner` feature) | heuristic |
+
+The prompt-injection guard scores argument text against patterns. Treat it as
+a signal that catches obvious attempts, not as a defence: text it doesn't
+recognise passes. Calls with more than `max_input_length` bytes of argument
+text are denied, so the rest can't slip past unread. See
+[Configuration](configuration.md#policyprompt_injection) for its settings.
+
+## Information-flow labels
+
+With `policy.labels.enabled`, each agent carries labels that only rise:
+once it has read untrusted data, or data with a limited set of readers, every
+later call carries that too. Mark your sources and the tools that send data
+out:
 
 ```yaml
-vak:
-  security:
-    enableRateLimiting: true
-    maxRequestsPerMinute: 60    # Per agent
-```
-
-### Layer 2: Prompt Injection Detection
-
-The neuro-symbolic reasoner includes multi-category prompt injection analysis that detects:
-
-- Direct injection attempts
-- Indirect injection via tool parameters
-- Instruction override patterns
-- Data exfiltration attempts
-
-### Layer 3: Constitution Protocol
-
-Immutable safety rules that cannot be overridden by policies:
-
-- **No Harm**: Actions that could cause physical or financial harm are blocked
-- **Transparency**: All decisions must be auditable
-- **Least Privilege**: Agents receive minimum necessary permissions
-- **Data Protection**: Sensitive data is never exposed unnecessarily
-- **Human Override**: Human operators can always intervene
-
-### Layer 4: Policy Engine (ABAC)
-
-Attribute-Based Access Control with deny-by-default enforcement:
-
-```yaml
-# Default-deny: if no policy matches, the request is denied
-vak:
-  policy:
+policy:
+  labels:
     enabled: true
-    defaultDecision: "deny"
+    sources:
+      "web_*": { integrity: untrusted }
+      "hr_*": { integrity: trusted, readers: [hr] }
+    external: [send_email, http_post]
 ```
 
-### Layer 5: WASM Sandbox
+Policy can then refuse, for example, an external send by an agent that has
+read untrusted input ([ADR 0014](adr/0014-information-flow-labels-per-agent-that-only-rise.md),
+[ADR 0016](adr/0016-cedar-policies-read-labels-when-the-schema-declares-them.md)).
+See [Writing policies](policies.md) for the context fields.
 
-All skill execution happens in isolated WebAssembly sandboxes with:
+## Secrets
 
-- Memory limits (bounded pages)
-- CPU execution quotas (fuel metering)
-- Epoch-based preemption (timeouts)
-- No direct host access
+- Keep the audit key and skill publisher keys in a secret store, and mount
+  them as files at run time. Never put them in an image or a repository.
+- Don't pass secrets to tools as arguments. Arguments are visible to guards
+  and to Cedar policies, and to anything your host tools log.
+- The `memory` module has a `SecretScrubber` for redacting secrets from text
+  you store in agent memory. The kernel doesn't apply it to tool calls.
 
-### Layer 6: Audit Logging
+## The host
 
-Every action is recorded in a hash-chained, Ed25519-signed audit log that provides:
+VAK opens no ports: `vak mcp` speaks over stdio, and the library runs in your
+process. Limit the process with your platform's own controls:
 
-- Non-repudiation
-- Tamper detection
-- Cryptographic replay capability
+- run as an unprivileged user;
+- allow outbound network only to what your host tools need;
+- mount policy files, skills and keys read-only;
+- set CPU and memory limits.
 
----
-
-## Policy Engine Hardening
-
-### Default-Deny Configuration
-
-Always use default-deny in production:
-
-```yaml
-vak:
-  policy:
-    defaultDecision: "deny"
-```
-
-### Policy Best Practices
-
-1. **Principle of least privilege**: Grant only the minimum permissions needed
-2. **Explicit deny rules**: Use high-priority deny rules for sensitive resources
-3. **Pattern specificity**: Use specific patterns over broad wildcards
-
-```yaml
-# Good: Specific resource patterns
-id: "allow_read_reports"
-effect: Allow
-patterns:
-  actions: ["file_read"]
-  resources: ["/data/reports/*.csv"]
-conditions:
-  - field: "agent_role"
-    operator: Equals
-    value: "analyst"
-priority: 100
-
-# Always include explicit deny for sensitive paths
-id: "deny_system_files"
-effect: Deny
-patterns:
-  actions: ["file_*"]
-  resources: ["/etc/*", "/sys/*", "/proc/*", "/app/config/*"]
-conditions: []
-priority: 200     # Higher priority = evaluated first
-```
-
-### Policy Hot-Reloading
-
-Policies can be updated at runtime without restart. In production:
-
-- Store policies in a ConfigMap or mounted volume
-- Use read-only mounts for policy directories
-- Monitor policy changes via audit logs
-
----
-
-## WASM Sandbox Security
-
-### Fuel Limits
-
-Set appropriate fuel limits to prevent runaway execution:
-
-```rust
-let config = SandboxConfig {
-    max_fuel: 1_000_000,          // CPU execution quota
-    max_memory_pages: 16,          // 16 pages = 1 MB
-    max_execution_time_ms: 5_000,  // 5-second timeout
-};
-```
-
-### Skill Signing
-
-All production WASM skills must be signed with Ed25519 keys:
+No image is published. The repository's `Dockerfile` builds one that runs as
+the user `vak`:
 
 ```bash
-# Sign a skill
-vak-skill-sign sign --key private.key --module my_skill.wasm
-
-# Verify a skill
-vak-skill-sign verify --pubkey public.key --module my_skill.wasm
-```
-
-**Configuration for strict verification:**
-
-In production, always enable strict signature verification. The kernel rejects unsigned or incorrectly signed skills by default. Dev-mode opt-out should never be used in production.
-
-### Skill Marketplace Trust Levels
-
-| Level | Description | Requirements |
-|-------|-------------|--------------|
-| Official | VAK team-maintained skills | Core team verification |
-| Trusted | Verified organizations | GitHub org + GPG key |
-| Verified | Identity-verified publishers | Domain or email verification |
-| Basic | Registered publishers | Account registration |
-| Unverified | Unknown publishers | Not recommended for production |
-
-For production, only use skills at **Verified** trust level or above.
-
----
-
-## Audit Log Integrity
-
-### Chain Verification
-
-Periodically verify the audit chain integrity:
-
-```python
-from vak import VakKernel
-
-kernel = VakKernel.default()
-assert kernel.verify_audit_chain()  # Returns True if no tampering
-```
-
-### Audit Log Protection
-
-- Store audit logs on append-only storage when possible
-- Use separate persistent volumes for audit data
-- Implement regular backup procedures
-- Monitor chain integrity with automated checks
-
-### Cryptographic Receipts
-
-Export receipts for external verification:
-
-```python
-receipt = kernel.export_audit_receipt()
-# Store receipt externally for independent verification
-```
-
----
-
-## Cryptographic Configuration
-
-### Algorithms Used
-
-| Purpose | Algorithm | Key Size |
-|---------|-----------|----------|
-| Audit chain hashing | SHA-256 | 256-bit |
-| Audit entry signing | Ed25519 | 256-bit |
-| Skill signature | Ed25519 | 256-bit |
-| Content addressing | SHA-256 | 256-bit |
-| ZK proofs (`experimental-zk`) | None: not a sound proof system; any 64-hex response verifies | n/a |
-| Constitution tamper detection | SHA-256 | 256-bit |
-
-### Key Management
-
-- Store signing keys in a dedicated secrets management system (Vault, AWS KMS, etc.)
-- Rotate keys periodically
-- Never embed keys in container images or source code
-- Mount keys into containers at run time from a secret store
-
----
-
-## Container Security
-
-The `Dockerfile` builds the `vak` binary into `debian:bookworm-slim`:
-
-- **Non-root user**: runs as the system user `vak`, with `/data` as its working directory
-- **Two stages**: the Rust toolchain stays in the build stage; the image holds the binary, CA certificates and the example policies
-- **No open port**: `vak mcp` speaks over stdio, so the container needs no network listener
-
-Run it with the least it needs:
-
-```bash
+docker build -t vak .
 docker run -i --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
-  -v "$PWD/vak:/data" vak mcp -c /data/vak.yaml --key /data/audit.key
+  -v "$PWD/vak:/data:ro" -v vak-audit:/var/lib/vak \
+  vak mcp -c /data/vak.yaml --key /data/audit.key
 ```
 
-Mount the audit key read-only from a secret store where you can, and keep it out of the image.
+## Supply chain
 
-### Image Scanning
+- Released binaries come with `SHA256SUMS`. Check them before installing.
+- The `Dockerfile` and release builds use `--locked`, so they use the
+  versions in `Cargo.lock`.
+- The Security workflow runs `cargo audit --deny warnings`, `cargo deny check`
+  and `cargo geiger` on every push to `main` and weekly. Run the first two
+  yourself when you upgrade. One advisory is ignored, with its reason in
+  `deny.toml`: `chrono` is unmaintained, and `cedar-policy` still depends on
+  it.
+- The crate forbids `unsafe` code in its own source
+  (`#![deny(unsafe_code)]`).
 
-```bash
-trivy image vak:latest
-grype vak:latest
-```
+## What not to rely on
 
----
+These exist but don't protect you yet. See [Status](status.md) for the full
+list.
 
-## Network Security
+- **Zero-knowledge proofs** (`experimental-zk`): not a sound proof system.
+- **`security.require_signed_requests`**, `resources.max_cpu_time_ms`,
+  `max_connections` and the request and response size limits: not used yet.
+- **`max_concurrent_agents`**: reported, not enforced.
 
-### Network Policies
+## Reporting a vulnerability
 
-VAK opens no ports: `vak mcp` talks over stdio, and the library runs inside
-your process. Restrict the host process's network access with your
-platform's own controls (a container network, a firewall, a Kubernetes
-NetworkPolicy for the pod it runs in).
-
-### Recommended Egress Rules
-
-Restrict outbound traffic to only necessary services:
-
-- LLM API endpoints (OpenAI, Anthropic, etc.)
-- S3 endpoints (for audit log archival)
-- DNS resolution
-
-### Internal Communications
-
-- Use mTLS between services if deploying alongside other microservices
-- Keep VAK in a dedicated namespace with restricted access
-
----
-
-## Secrets Management
-
-VAK includes a pluggable secrets management system with support for:
-
-- **Environment variables**: Simple but less secure
-- **File-based secrets**: Mounted as volumes
-- **Vault integration**: For production use
-
-### Best Practices
-
-1. Never store secrets in policy files, source code, or container images
-2. Keep secrets in a secret store that encrypts them at rest, and mount them at run time
-3. Consider external secret operators (External Secrets Operator, Vault Agent)
-4. Enable secret rotation where supported
-5. The kernel's built-in `SecretScrubber` automatically redacts sensitive data from memory and logs
-
----
-
-## Supply Chain Security
-
-### Dependency Auditing
-
-The CI pipeline includes comprehensive supply chain checks:
-
-```bash
-# Check for known vulnerabilities
-cargo audit
-
-# Verify license compliance
-cargo deny check
-
-# Check for unsafe code
-cargo geiger --all-features
-
-# Check dependency freshness
-cargo outdated
-```
-
-### SBOM Generation
-
-Generate a Software Bill of Materials for compliance:
-
-```bash
-# Using cargo-sbom
-cargo sbom > sbom.json
-```
-
-### Build Reproducibility
-
-Use the locked dependency versions in `Cargo.lock` for reproducible builds. The Dockerfile builds with `--locked`.
-
----
-
-## Prompt Injection Protection
-
-VAK's neuro-symbolic reasoner includes built-in prompt injection detection:
-
-- **Multi-category analysis**: Detects direct injection, indirect injection, instruction override, and data exfiltration
-- **Configurable thresholds**: Adjust sensitivity based on your risk tolerance
-- **Integration with PRM**: Process Reward Model validates reasoning chains
-
-### Best Practices
-
-1. Always validate agent inputs before processing
-2. Use the Policy Engine to restrict agent capabilities to minimum required
-3. Enable the Constitution Protocol for immutable safety constraints
-4. Monitor audit logs for suspicious patterns
-
----
-
-## Rate Limiting and DoS Prevention
-
-### Per-Agent Rate Limiting
-
-```yaml
-vak:
-  security:
-    enableRateLimiting: true
-    maxRequestsPerMinute: 60
-```
-
-### Resource Limits
-
-Prevent resource exhaustion with container resource limits:
-
-```yaml
-resources:
-  requests:
-    cpu: 500m
-    memory: 512Mi
-  limits:
-    cpu: "2"
-    memory: 2Gi
-```
-
-### WASM Execution Limits
-
-```yaml
-vak:
-  maxExecutionTimeSecs: 30
-  resources:
-    maxMemoryMb: 256
-```
-
----
-
-## Compliance Considerations
-
-### Audit Trail Requirements
-
-VAK's hash-chained audit log supports compliance requirements for:
-
-- **SOC 2**: Immutable audit trail with non-repudiation
-- **GDPR**: Audit logs can track data access (pair with data classification policies)
-- **HIPAA**: Access logging for all agent actions on protected data
-- **PCI DSS**: Policy enforcement for financial data access
-
-### Data Residency
-
-For data residency requirements:
-
-- Deploy VAK in the required region
-- Use region-specific storage classes for audit logs
-- Configure egress policies to prevent data leaving the region
-- The multi-region audit replication module supports cross-region setups with controlled replication
-
----
-
-## Security Checklist
-
-### Pre-Deployment
-
-- [ ] Default-deny policy configured
-- [ ] All WASM skills signed with Ed25519 keys
-- [ ] Strict skill signature verification enabled (no dev-mode opt-out)
-- [ ] Rate limiting enabled
-- [ ] Constitution Protocol active with appropriate safety principles
-- [ ] Container runs as non-root user
-- [ ] All Linux capabilities dropped
-- [ ] Resource limits configured (CPU, memory)
-- [ ] Network policies enabled
-- [ ] Secrets stored in a secret management system (not env vars)
-
-### Ongoing
-
-- [ ] Audit chain integrity verified regularly
-- [ ] Dependencies audited for vulnerabilities (`cargo audit`)
-- [ ] Container images scanned for CVEs
-- [ ] Audit logs backed up to external storage
-- [ ] Access patterns reviewed for anomalies
-- [ ] Policy rules reviewed and updated as needed
-- [ ] Keys rotated on schedule
-
----
-
-## Further Reading
-
-- [Production Deployment Guide](production-deployment.md) -- Deployment procedures
-- [Performance Tuning Guide](performance-tuning.md) -- Optimization
-- [Troubleshooting Guide](troubleshooting.md) -- Common issues
-- [Architecture Documentation](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/ARCHITECTURE.md) -- Security architecture details
-- [API Reference](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/API.md) -- Security-related APIs
+See the [security policy](security-policy.md). Report privately through
+GitHub, not in a public issue.
