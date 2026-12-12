@@ -15,6 +15,11 @@
 //! the call's own, so a handler that runs a WASM skill can hold it to the
 //! limit.
 //!
+//! Each request also yields an [`AsyncAuditEntry`]. Take the receiver with
+//! [`AsyncPipeline::take_audit_receiver`] before calling
+//! [`AsyncPipeline::run`]; entries the pipeline can't queue are counted in
+//! [`MetricsSnapshot::audit_dropped`].
+//!
 //! # Architecture
 //!
 //! ```text
@@ -78,7 +83,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock, Semaphore};
 use tokio::time::timeout;
-use tracing::{info, instrument};
+use tracing::{debug, info, instrument, warn};
 use uuid::Uuid;
 
 use super::types::{AgentId, KernelError, PolicyDecision, SessionId, ToolRequest, ToolResponse};
@@ -373,6 +378,8 @@ pub struct PipelineMetrics {
     pub min_latency_us: AtomicU64,
     /// Maximum latency in microseconds
     pub max_latency_us: AtomicU64,
+    /// Audit entries lost because the audit queue was full or nothing read it
+    pub audit_dropped: AtomicU64,
 }
 
 impl PipelineMetrics {
@@ -425,6 +432,12 @@ impl PipelineMetrics {
         self.rejected.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Record an audit entry that couldn't be queued, returning how many
+    /// have been dropped in all
+    pub fn record_audit_dropped(&self) -> u64 {
+        self.audit_dropped.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     /// Get the average latency in microseconds
     pub fn average_latency_us(&self) -> f64 {
         let completed = self.completed.load(Ordering::Relaxed);
@@ -448,6 +461,7 @@ impl PipelineMetrics {
             avg_latency_us: self.average_latency_us(),
             min_latency_us: self.min_latency_us.load(Ordering::Relaxed),
             max_latency_us: self.max_latency_us.load(Ordering::Relaxed),
+            audit_dropped: self.audit_dropped.load(Ordering::Relaxed),
         }
     }
 }
@@ -475,6 +489,9 @@ pub struct MetricsSnapshot {
     pub min_latency_us: u64,
     /// Maximum latency in microseconds
     pub max_latency_us: u64,
+    /// Audit entries lost because the audit queue was full or nothing read it
+    #[serde(default)]
+    pub audit_dropped: u64,
 }
 
 // Async Pipeline
@@ -575,6 +592,8 @@ pub struct AsyncPipeline {
     request_rx: mpsc::Receiver<RequestEnvelope>,
     /// Audit sender
     audit_tx: mpsc::Sender<AsyncAuditEntry>,
+    /// Audit receiver, until [`take_audit_receiver`](Self::take_audit_receiver) takes it
+    audit_rx: Option<mpsc::Receiver<AsyncAuditEntry>>,
     /// Shutdown receiver
     shutdown_rx: broadcast::Receiver<()>,
     /// Concurrency semaphore
@@ -615,7 +634,7 @@ impl AsyncPipeline {
         let metrics = Arc::new(PipelineMetrics::new());
 
         let (request_tx, request_rx) = mpsc::channel(config.queue_size);
-        let (audit_tx, _audit_rx) = mpsc::channel(config.audit_queue_size);
+        let (audit_tx, audit_rx) = mpsc::channel(config.audit_queue_size);
         let (shutdown_tx, shutdown_rx) = broadcast::channel(1);
 
         let semaphore = Arc::new(Semaphore::new(config.max_concurrent));
@@ -632,6 +651,7 @@ impl AsyncPipeline {
             metrics,
             request_rx,
             audit_tx,
+            audit_rx: Some(audit_rx),
             shutdown_rx,
             semaphore,
             handler: Arc::new(handler),
@@ -639,6 +659,21 @@ impl AsyncPipeline {
         };
 
         Ok((handle, pipeline))
+    }
+
+    /// Take the receiving end of the audit queue, which gets one
+    /// [`AsyncAuditEntry`] per request the pipeline processes.
+    ///
+    /// Call it before [`run`](Self::run); later calls return `None`. The queue
+    /// holds `audit_queue_size` entries. When it is full, or nothing took the
+    /// receiver or the receiver was dropped, the pipeline drops the entry,
+    /// logs a warning and counts it in [`MetricsSnapshot::audit_dropped`].
+    /// The request itself still runs.
+    ///
+    /// These entries are the pipeline's own record. They aren't the kernel's
+    /// Merkle audit log; to add them to one, write them there yourself.
+    pub fn take_audit_receiver(&mut self) -> Option<mpsc::Receiver<AsyncAuditEntry>> {
+        self.audit_rx.take()
     }
 
     /// Run the pipeline processing loop
@@ -759,7 +794,19 @@ impl AsyncPipeline {
                 latency_ms: start_time.elapsed().as_millis() as u64,
                 timestamp: Utc::now(),
             };
-            let _ = audit_tx.try_send(audit_entry);
+            if let Err(err) = audit_tx.try_send(audit_entry) {
+                let dropped = metrics.record_audit_dropped();
+                let why = match err {
+                    mpsc::error::TrySendError::Full(_) => "the audit queue is full",
+                    mpsc::error::TrySendError::Closed(_) => "nothing reads the audit queue",
+                };
+                // Warn once; later drops are counted in the metrics.
+                if dropped == 1 {
+                    warn!(request_id = %envelope.id, "audit entry dropped: {why}");
+                } else {
+                    debug!(request_id = %envelope.id, dropped, "audit entry dropped: {why}");
+                }
+            }
 
             // Send response
             let _ = envelope.response_tx.send(result);
@@ -984,6 +1031,97 @@ mod tests {
         assert_eq!(handler_limit(None, Some(MIB)).await, Some(MIB));
         assert_eq!(handler_limit(Some(8 * MIB), Some(MIB)).await, Some(MIB));
         assert_eq!(handler_limit(Some(MIB), Some(8 * MIB)).await, Some(MIB));
+    }
+
+    #[tokio::test]
+    async fn test_audit_entries_reach_the_receiver() {
+        let handler = |_req: ToolRequest| -> PipelineResult<serde_json::Value> {
+            Ok(serde_json::json!("done"))
+        };
+        let policy_evaluator = |_: &AgentId, req: &ToolRequest| {
+            if req.tool_name == "forbidden" {
+                PolicyDecision::Deny {
+                    reason: "no".to_string(),
+                    violated_policies: None,
+                }
+            } else {
+                PolicyDecision::allow("ok")
+            }
+        };
+        let (handle, mut pipeline) =
+            AsyncPipeline::new(PipelineConfig::default(), handler, policy_evaluator)
+                .await
+                .unwrap();
+        let mut audit = pipeline.take_audit_receiver().unwrap();
+        assert!(pipeline.take_audit_receiver().is_none());
+        let running = tokio::spawn(pipeline.run());
+
+        let agent = AgentId::new();
+        let session = SessionId::new();
+        assert!(handle
+            .submit(agent, session, create_test_request("allowed"))
+            .await
+            .is_ok());
+        assert!(handle
+            .submit(agent, session, create_test_request("forbidden"))
+            .await
+            .is_err());
+
+        let first = audit.recv().await.unwrap();
+        let second = audit.recv().await.unwrap();
+        assert_eq!(first.tool_name, "allowed");
+        assert_eq!(first.result, "success");
+        assert!(first.decision.starts_with("Allow"));
+        assert_eq!(first.agent_id, agent.to_string());
+        assert_eq!(second.tool_name, "forbidden");
+        assert_eq!(second.result, "failure");
+        assert!(second.decision.starts_with("Deny"));
+        assert_eq!(handle.metrics().audit_dropped, 0);
+
+        handle.shutdown();
+        let _ = running.await;
+    }
+
+    #[tokio::test]
+    async fn test_audit_entries_that_cannot_be_queued_are_counted() {
+        let handler = |_req: ToolRequest| -> PipelineResult<serde_json::Value> {
+            Ok(serde_json::json!("done"))
+        };
+        let policy_evaluator = |_: &AgentId, _: &ToolRequest| PolicyDecision::allow("ok");
+
+        // Nobody reads the queue, which holds one entry.
+        let config = PipelineConfig {
+            audit_queue_size: 1,
+            ..PipelineConfig::default()
+        };
+        let (handle, pipeline) = AsyncPipeline::new(config, handler, policy_evaluator)
+            .await
+            .unwrap();
+        let running = tokio::spawn(pipeline.run());
+        for _ in 0..3 {
+            handle
+                .submit(AgentId::new(), SessionId::new(), create_test_request("t"))
+                .await
+                .unwrap();
+        }
+        assert_eq!(handle.metrics().audit_dropped, 2);
+        handle.shutdown();
+        let _ = running.await;
+
+        // A receiver that was taken and dropped closes the queue.
+        let (handle, mut pipeline) =
+            AsyncPipeline::new(PipelineConfig::default(), handler, policy_evaluator)
+                .await
+                .unwrap();
+        drop(pipeline.take_audit_receiver());
+        let running = tokio::spawn(pipeline.run());
+        handle
+            .submit(AgentId::new(), SessionId::new(), create_test_request("t"))
+            .await
+            .unwrap();
+        assert_eq!(handle.metrics().audit_dropped, 1);
+        handle.shutdown();
+        let _ = running.await;
     }
 
     #[tokio::test]
