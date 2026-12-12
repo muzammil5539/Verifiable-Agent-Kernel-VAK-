@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `AsyncPipeline` lost every audit entry: it dropped the audit queue's receiver as soon as it made it, so each `AsyncAuditEntry` went nowhere without a sign. `AsyncPipeline::take_audit_receiver` now hands out the receiver (call it before `run`). An entry that can't be queued, because the queue is full or nobody reads it, is counted in the new `MetricsSnapshot::audit_dropped` and logged once as a warning; the request still runs.
 - Python: two `execute_tool` calls at once (LangGraph runs a turn's tool calls on separate threads) failed with "Already borrowed". They now share the kernel.
 
 ### Security
