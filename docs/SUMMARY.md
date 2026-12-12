@@ -6,6 +6,7 @@
 
 - [Installation](installation.md)
 - [Quick start](quickstart.md)
+- [How VAK works](concepts.md)
 
 # Guides
 

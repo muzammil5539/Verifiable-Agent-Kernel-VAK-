@@ -1,0 +1,148 @@
+# How VAK works
+
+VAK is a reference monitor for AI agents: one checkpoint that every tool call
+must pass, that decides by rules you wrote, and that keeps a record nobody can
+quietly edit. This page explains the parts and what each one guarantees.
+
+## The request path
+
+An agent never calls a tool directly. It asks the kernel, and the kernel runs
+every request through one function, `Kernel::execute`, in a fixed order:
+
+| Stage | Question | If the answer is no |
+|---|---|---|
+| 1. Admit | Is the agent known and active, and is the tool in its own scope? | Refused, recorded. |
+| 2. Budget | Is the agent within its rate limit? | Refused, recorded. |
+| 3. Decide | Does policy permit this call? Default deny. | Refused, recorded. |
+| 4. Guard | Does any guard object? Guards can only narrow. | Refused or escalated, recorded. |
+| 5. Record | Write the decision to the audit log. | The tool does not run. |
+| 6. Execute | Run the built-in, host handler or WASM skill. | The outcome is a failure. |
+| 7. Record outcome | Write a hash of the result, linked to the decision. | The response is an error. |
+| 8. Respond | Return the result and a receipt. | |
+
+Every path through this function writes to the log before anything runs.
+There is no other path: the Python SDK, the `vak` command and the MCP server
+all call `Kernel::execute` ([ADR 0003](adr/0003-admit-budget-record-outcome-pipeline-stages.md),
+[ADR 0011](adr/0011-python-binding-runs-tools-through-the-kernel.md)).
+
+## Rules the kernel never relaxes
+
+- **Deny by default.** A call no rule permits is refused.
+- **Fail closed.** A policy file that doesn't load, a condition that can't be
+  evaluated, or a guard that crashes all mean no.
+- **Record before acting.** If the decision can't be written, the tool doesn't
+  run.
+- **No fake success.** A tool that didn't run is an error, never an empty
+  success.
+- **Untrusted code only in the sandbox.** Skills run in Wasmtime with memory,
+  fuel and time limits.
+- **No `unsafe` in the kernel.**
+
+## Agents
+
+An agent is identified by an `AgentId` and, optionally, a record in the agent
+registry. The record holds a name, a status, an `internal` flag, attributes
+that policies can read, and optional lists of tools the agent may or may not
+call. A record can narrow what an agent may do, never widen it.
+
+With `security.require_registered_agents: true`, calls from agents without a
+record are refused at the first stage. Without it, they are admitted with no
+attributes, and policy decides as for anyone else.
+
+## Policy
+
+Policy is a port: the kernel asks a `PolicyDecisionPoint` and records what it
+says. Three are built in: the allowlist and blocklist from configuration, YAML
+rules, and Cedar. You can also supply your own with `KernelBuilder::with_policy`.
+Whatever decides, `security.blocked_tools` is applied first and can't be
+overridden. See [Writing policies](policies.md).
+
+## Guards
+
+Guards are extra checks that run after policy allows a call. A guard can deny,
+escalate, abstain or pass, and each declares its strength: experimental,
+heuristic, checked or enforced. A guard can never turn a denial into an allow.
+
+`policy.min_assurance` can require that calls to a tool are passed by a guard
+of at least a given strength. The built-in guards (constitution, Datalog,
+prompt injection) only deny or abstain, so a floor needs a guard of your own
+([ADR 0013](adr/0013-guards-narrow-allowed-calls-and-policy-can-require-their-assurance.md)).
+
+## The audit log
+
+The log is an append-only Merkle tree in the format of RFC 9162, the
+Certificate Transparency standard. Each call adds a **decision entry** before
+the tool runs and, if it ran, an **outcome entry** after, holding a hash of
+the result and the position of its decision.
+
+Because it is a Merkle tree:
+
+- **The root commits to everything.** Changing, removing or reordering any
+  entry changes the root.
+- **Inclusion proofs** show that one entry is in the log, with a few hashes
+  rather than the whole log.
+- **Consistency proofs** show that a later log contains an earlier one
+  unchanged, so a log can only grow.
+
+The kernel signs the tree head (its size and root) with an Ed25519 key. A
+signed head is a public commitment: once you've published one, the operator
+can't later present a different history without the mismatch showing.
+
+Storage is a choice of adapter: in memory, JSONL (one entry per line, flushed
+on every record), or SQLite ([ADR 0007](adr/0007-one-audit-path-for-mediated-actions.md)).
+
+## Receipts
+
+Every response carries a receipt:
+
+```json
+{
+  "decision_leaf": 0,
+  "outcome_leaf": 1,
+  "tree_head": {
+    "head": { "size": 2, "root": "3d5f3a4c..." },
+    "timestamp_ms": 1797038355651,
+    "public_key": "f9ca595b...",
+    "signature": "..."
+  }
+}
+```
+
+It names the call's two log entries and a signed head that includes them.
+Given the log and the public key, anyone can check that the head is signed by
+that key and that both entries are in the tree under that head:
+
+```bash
+vak receipt verify receipt.json --log audit.jsonl --public-key <hex>
+```
+
+The verifier needs no access to the kernel and no trust in whoever runs it.
+
+## The sandbox
+
+Skills are WebAssembly modules run by Wasmtime with the Cranelift compiler.
+Each call gets fresh memory up to a limit, a fuel budget that bounds the
+instructions it may execute, and a wall-clock deadline enforced by epoch
+interruption. Skills link no host functions, so they can't reach files, the
+network or the environment.
+
+A skill loads only if its manifest is signed by a key in
+`security.trusted_skill_keys`. The signature covers the module's hash, so a
+changed module is refused ([ADR 0005](adr/0005-signed-skills-pinned-to-their-module.md)).
+See [Writing skills](skills.md).
+
+## What VAK does not protect against
+
+- **A compromised host.** Whoever controls the machine running the kernel can
+  replace it. The log makes later tampering detectable, but only against a
+  head that was published before the tampering.
+- **Rules that permit too much.** VAK enforces your policy, not your intent.
+  For Cedar policies, [SymCC proofs](policies.md#proving-properties-of-a-policy-set)
+  can check that a policy set has the properties you meant.
+- **Tools that misbehave inside their permission.** A host handler runs in
+  your process. Use skills for code you don't trust.
+- **What the model says.** VAK mediates actions, not text. The prompt-injection
+  guard is a heuristic signal, not a defence.
+
+[Security hardening](security-hardening.md) covers deploying with these limits
+in mind.
