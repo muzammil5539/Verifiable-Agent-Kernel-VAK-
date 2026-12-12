@@ -6,6 +6,15 @@ the model makes then goes through VAK: the policy decides first (default deny),
 the decision is written to the audit log, and only an allowed call runs the
 function body.
 
+> **Unreleased.** `guard` and `register_tool` are on `main` and will be in the
+> next release. The 0.4.0 package on PyPI doesn't have them, so build the
+> package from a checkout to use this page:
+>
+> ```sh
+> pip install maturin
+> maturin develop --release --features python
+> ```
+
 ```python
 from vak import AgentConfig, KernelConfig, VakKernel
 from vak.config import SecurityConfig
@@ -47,7 +56,8 @@ scripted model, and prints the audit log at the end:
 | Claude Agent SDK | `claude_agent.py` | `pip install claude-agent-sdk` |
 
 ```sh
-pip install verifiable-agent-kernel langgraph langchain-core
+maturin develop --release --features python    # from a checkout, until the next release
+pip install langgraph langchain-core
 python examples/integrations/langgraph_agent.py
 ```
 
