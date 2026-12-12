@@ -995,6 +995,32 @@ impl Kernel {
             return Err(KernelError::PolicyViolation { policy_id, reason });
         }
 
+        // A memory limit the policy set can only hold in a WASM skill. A
+        // tool in the kernel's own process is refused rather than run
+        // without the limit the policy asked for.
+        if let Some(limit) = decision.memory_limit_bytes() {
+            if self.runs_in_process(&request.tool_name).await {
+                let reason = format!(
+                    "the policy sets a memory limit of {limit} bytes on {}, which runs in \
+                     the kernel's process, where a per-call memory limit can't hold; only \
+                     WASM skills take one, so nothing ran",
+                    request.tool_name
+                );
+                warn!(agent_id = %agent_id, tool = %request.tool_name, "Policy memory limit on an in-process tool refused");
+                let entry = AuditEntry::new(
+                    *agent_id,
+                    *session_id,
+                    request.tool_name.clone(),
+                    deny(reason.clone(), "kernel.memory_limit"),
+                );
+                self.record_refusal(recorded(entry, &args_label)).await;
+                return Err(KernelError::PolicyViolation {
+                    policy_id: "kernel.memory_limit".to_string(),
+                    reason,
+                });
+            }
+        }
+
         // Stage 4: Guard. Guards can only narrow what the policy allowed.
         let Screened { checks, refusal } = self
             .screen(&GuardRequest::new(&policy_request, &decision))
@@ -1029,7 +1055,17 @@ impl Kernel {
             }
         })?;
 
-        // Stage 6: Execute.
+        // Stage 6: Execute, under the tighter of the call's own memory limit
+        // and the one the policy set.
+        let request = match decision.memory_limit_bytes() {
+            Some(limit) => {
+                let bytes = request
+                    .memory_limit_bytes
+                    .map_or(limit, |own| own.min(limit));
+                request.with_memory_limit(bytes)
+            }
+            None => request,
+        };
         let start_time = std::time::Instant::now();
         let Dispatched {
             result: execution_result,

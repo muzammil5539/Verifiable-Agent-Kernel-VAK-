@@ -218,6 +218,7 @@ impl PolicyDecisionPoint for ConfigPolicy {
             return PolicyDecision::Allow {
                 reason: "Policy enforcement is disabled".to_string(),
                 constraints: None,
+                memory_limit_bytes: None,
             };
         }
 
@@ -250,6 +251,7 @@ impl PolicyDecisionPoint for ConfigPolicy {
         PolicyDecision::Allow {
             reason: format!("Agent {} authorized to execute tool '{tool}'", req.agent_id),
             constraints: execution_constraints(&self.config),
+            memory_limit_bytes: None,
         }
     }
 
@@ -420,6 +422,7 @@ impl PolicyDecisionPoint for EnforcerPolicy {
             Ok(decision) if decision.is_allowed() => PolicyDecision::Allow {
                 reason: decision.reason.clone(),
                 constraints: self.constraints.clone(),
+                memory_limit_bytes: decision.memory_limit_bytes,
             },
             Ok(decision) => PolicyDecision::Deny {
                 reason: decision.reason.clone(),
@@ -638,9 +641,13 @@ impl PolicyDecisionPoint for CedarPolicy {
         });
 
         match decision {
-            CedarDecision::Allow { policies } => PolicyDecision::Allow {
+            CedarDecision::Allow {
+                policies,
+                memory_limit_bytes,
+            } => PolicyDecision::Allow {
                 reason: format!("Permitted by Cedar policy {}", policies.join(", ")),
                 constraints: self.constraints.clone(),
+                memory_limit_bytes,
             },
             CedarDecision::Forbid { policies } => {
                 warn!(tool = %tool, policies = ?policies, "Forbidden by Cedar policy");
