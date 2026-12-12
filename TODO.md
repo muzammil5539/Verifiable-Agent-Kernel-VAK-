@@ -308,15 +308,15 @@ request path. In order of leverage:
 ## P3 — Process, so this doesn't happen again
 
 - [ ] **Replace `chrono`.** RUSTSEC-2026-0543 marks it unmaintained (no known
-      vulnerability). `deny.toml` ignores the advisory for now; 24 modules use
-      it, mostly for timestamps, so `time` or `jiff` would do. Drop the ignores
-      in `deny.toml` and `.cargo/audit.toml` once it's gone.
+      vulnerability). `cedar-policy` depends on it, so dropping it from VAK's
+      own code would not clear the advisory; `deny.toml` and
+      `.cargo/audit.toml` ignore it until Cedar moves off it. VAK's public
+      types use `chrono::DateTime`, so switching them is a breaking change
+      best made in the same release.
 
-- [ ] **Replace `serde_yaml`.** It is deprecated, and its `unsafe-libyaml`
-      is unmaintained (RUSTSEC-2024-0449, no known vulnerability), which
-      `.cargo/audit.toml` ignores for now. Config files, skill manifests and
-      policies are read with it; `serde_norway` or `serde_yml` are drop-in
-      candidates. Drop the ignore once it's gone.
+- [x] **Replace `serde_yaml`.** Replaced with `serde-saphyr`, a maintained
+      YAML parser written in safe Rust, which drops `unsafe-libyaml`
+      (RUSTSEC-2024-0449) and its ignore.
 
 - [ ] **Wire `cargo test` and `cargo clippy --all-targets --all-features` into
       a CI gate that actually blocks merges.** The integration-test build

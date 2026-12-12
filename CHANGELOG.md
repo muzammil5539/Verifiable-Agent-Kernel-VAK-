@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- YAML is read and written with `serde-saphyr` instead of the deprecated `serde_yaml`. This drops `unsafe-libyaml` (RUSTSEC-2024-0449) from the dependency tree. Written manifests now quote version strings such as `"1.0.0"`.
 - `VerifyPlanToolHandler` is now a struct with `new(agent)` and `Default`, not a unit struct. `ExecuteSkillToolHandler::for_agent(kernel, agent)` is new; `new(kernel)` acts for `anonymous`.
 
 ## [0.4.0] - 2026-12-12
