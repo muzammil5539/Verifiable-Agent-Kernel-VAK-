@@ -58,6 +58,7 @@ resources:
 |---|---|---|
 | `allowed_tools` | the four built-ins | Without policy files, only these tools may be allowed. An empty list doesn't mean "all tools": it leaves every decision to `policy.default_decision`. Ignored when `policy.policy_paths` is set. |
 | `blocked_tools` | `[]` | Always denied, whatever any policy says. |
+| `tool_memory_limit_bytes` | `{}` | On `main` (unreleased). Tool patterns (`*`, `prefix*`, `*suffix` or an exact name) to the most memory, in bytes, one call may use, whatever any policy says. The smallest matching limit holds, and a policy rule, a guard or the call can only make it smaller. Only WASM skills can hold a limit, so a call to a built-in tool that a pattern matches is refused: name skills here, not `*`. A limit of 0 doesn't load. |
 | `enable_rate_limiting` | `true` | Per-agent token bucket. |
 | `max_requests_per_minute` | `60` | The bucket's size and refill rate. |
 | `require_registered_agents` | `false` | Refuse calls from agents the registry doesn't know. Turn it on when you embed the kernel and register your agents. The `vak` command registers none, so it would refuse every call. |

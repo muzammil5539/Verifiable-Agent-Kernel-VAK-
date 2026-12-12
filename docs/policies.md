@@ -160,6 +160,11 @@ rules whose resource patterns name skills.
 A `forbid` rule with `memory_limit_bytes` doesn't load, since a forbid never
 lets a call run.
 
+Without policy files, or to cap a skill whatever the rules say, set
+`security.tool_memory_limit_bytes` in the
+[configuration](configuration.md#security). It adds its limit to every
+allow, and a rule's smaller limit still holds.
+
 ### What a tool call looks like to a rule
 
 | Part | Value |

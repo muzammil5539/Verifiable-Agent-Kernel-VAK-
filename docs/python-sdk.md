@@ -89,6 +89,9 @@ kernel = VakKernel(config=KernelConfig(
 ```
 
 `KernelConfig` can't name trusted skill keys; use a config file for skills.
+On `main` (unreleased), `SecurityConfig(tool_memory_limits={"scrape_*": 16 * 1024 * 1024})`
+caps the memory of the skills a pattern names, in bytes, as
+`security.tool_memory_limit_bytes` does in a config file.
 
 ## Agents
 

@@ -25,8 +25,9 @@ flowchart LR
   (unreleased), a skill also gets no more than its manifest's
   `permissions.max_memory_mb`, which is 64 MB when the manifest doesn't set
   it, or a smaller limit the call asks for, the
-  [policy sets](policies.md#memory-limits) or a [guard](policies.md#guards)
-  sets.
+  [policy sets](policies.md#memory-limits), a [guard](policies.md#guards)
+  sets or the [configuration](configuration.md#security) sets in
+  `security.tool_memory_limit_bytes`.
 - **Fuel:** 10 million units, roughly that many instructions, per call.
 - **Time:** `max_execution_time` (default 30 seconds) of wall-clock time.
 - **No host access.** The kernel links no host functions into skills: no
