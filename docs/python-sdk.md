@@ -137,8 +137,11 @@ in the kernel's place.
   `ToolExecutionError`.
 - **Failures.** A tool that ran and failed returns `success=False` with an `error`.
 - **Time limit.** `timeout_ms` applies when it is tighter than the kernel's limit.
-- **Memory limit.** The kernel gives every skill 128 MiB and takes no per-call limit,
-  so it refuses a `memory_limit_bytes` below that rather than run looser than asked.
+- **Memory limit.** A WASM skill runs under `memory_limit_bytes` when it is tighter
+  than the kernel's limit (128 MiB by default) and the limit in the skill's manifest.
+  A built-in tool or a Python function runs in your process, where a per-call limit
+  can't hold, so a tighter limit on one of those raises `ToolExecutionError` and
+  nothing runs.
 
 Without the native module (`maturin develop`), `execute_tool` raises
 `ToolExecutionError`. The SDK never reports that a tool ran when nothing ran it.

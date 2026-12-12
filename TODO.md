@@ -276,14 +276,15 @@ request path. In order of leverage:
       without the native module those methods raise. The whole Python suite runs
       against the native module in CI.
 
-- [ ] **Per-call memory limits.** `ToolRequest` has no memory field, so the
-      Python binding refuses a `memory_limit` below the kernel's per-skill
-      limit rather than enforce it. Add the field (a public-struct change) with
-      the Guard port's per-call constraints, and let the binding pass it. The
-      Guard port has landed (ADR 0013) without per-call constraints: guards can
-      refuse a call, not tighten its limits. This needs a decision on how a
-      constraint reaches the executor (a field on `PolicyDecision::Allow`, or
-      a guard verdict that carries limits).
+- [x] **Per-call memory limits.** `ToolRequest::memory_limit_bytes` holds a
+      WASM skill to the smallest of the call's, the kernel's and its
+      manifest's limits, and the Python binding passes it. Built-ins and
+      handlers run in-process, so a call to one with a limit is refused.
+
+- [ ] **Limits set by guards or policy.** Guards can refuse a call but not
+      tighten its limits. This needs a decision on how a constraint reaches
+      the executor (a field on `PolicyDecision::Allow`, or a guard verdict
+      that carries limits).
 
 - [x] **Python SDK silently substitutes a fake kernel.** `VakKernel` falls back
       to `_StubKernel` — a pure-Python in-memory imitation with no policy

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ToolRequest::with_memory_limit` and the `memory_limit_bytes` field: a per-call memory limit. A WASM skill runs under the smallest of it, the kernel's `resources.max_memory_mb` and its manifest's `max_memory_mb`; it can't raise either. A built-in or registered handler with a limit set is refused and recorded, since it runs in the kernel's process. The Python SDK's `memory_limit_bytes` now uses it instead of refusing every limit tighter than the kernel's.
 - Python: `VakKernel.register_tool(name, func)` registers a Python function as a kernel tool, and `VakKernel.guard(agent_id)` wraps one so every call goes through policy, budget and the audit log. A refused call never runs the function. `guard` keeps the function's name, docstring and signature, so framework tool decorators read the same schema.
 - `benches/overhead.rs` and `benches/python_overhead.py` measure what the kernel adds to one tool call. The measured numbers replace unmeasured estimates in the performance guide; CI's benchmark job runs the Rust one on every push to main.
 - `tests/untrusted_input.rs`: randomized tests for what a verifier receives from whoever runs the kernel. No made-up proof, receipt or audit log file crashes the verifier; a one-bit change to a real inclusion or consistency proof, signed tree head or log file is refused; dropped or reordered log lines are refused. `tests/mcp_untrusted_input.rs` does the same for messages to the MCP server.
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A WASM skill's manifest `max_memory_mb` (64 MiB when unset) is now enforced when it is below the kernel's limit. Skills used to get the kernel's limit whatever the manifest said. `ToolRequest` has a new public field, so code that builds it with struct literal syntax needs `memory_limit_bytes: None`.
 - YAML is read and written with `serde-saphyr` instead of the deprecated `serde_yaml`. This drops `unsafe-libyaml` (RUSTSEC-2024-0449) from the dependency tree. Written manifests now quote version strings such as `"1.0.0"`.
 - `VerifyPlanToolHandler` is now a struct with `new(agent)` and `Default`, not a unit struct. `ExecuteSkillToolHandler::for_agent(kernel, agent)` is new; `new(kernel)` acts for `anonymous`.
 

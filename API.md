@@ -476,6 +476,10 @@ let request = ToolRequest::new("calculator", json!({
 let request = ToolRequest::new("slow_tool", json!({}))
     .with_timeout(5000);  // 5 seconds
 
+// With a memory limit (WASM skills only)
+let request = ToolRequest::new("image_resize", json!({}))
+    .with_memory_limit(16 * 1024 * 1024);  // 16 MiB
+
 // Compute integrity hash
 let hash: String = request.compute_hash();  // SHA-256 hex string
 ```
@@ -488,6 +492,7 @@ let hash: String = request.compute_hash();  // SHA-256 hex string
 | `tool_name` | `String` | Name of the tool to execute |
 | `parameters` | `serde_json::Value` | JSON parameters |
 | `timeout_ms` | `Option<u64>` | Optional timeout in milliseconds |
+| `memory_limit_bytes` | `Option<u64>` | Optional memory limit in bytes. A WASM skill runs under the smallest of this, the kernel's `resources.max_memory_mb` and its manifest's `max_memory_mb`. A built-in or registered handler with this set is refused, since it runs in the kernel's process |
 
 #### ToolResponse
 
