@@ -8,7 +8,7 @@ Contributions are welcome: bug reports, documentation fixes, tests and code.
 - **What to work on:** the [status and roadmap](status.md) page lists what is in
   development, and [`TODO.md`](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/TODO.md)
   is the working task list.
-- **Design decisions:** read the [decision records](adr/README.md) before changing
+- **Design decisions:** read the [decision records](adr/index.html) before changing
   the request path, and add a new one when you change how it works.
 - **Conduct:** the project follows the
   [code of conduct](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/CODE_OF_CONDUCT.md).

@@ -156,7 +156,7 @@ This documentation is built from `main`, so pages that use them say so.
   Agents SDK and the Claude Agent SDK ([Agent frameworks](integrations.md)).
 - Measured per-call overhead: about 30 µs for an allowed call with the log in
   memory, about 0.5 ms with the log flushed to disk
-  ([details](performance-tuning.md#performance-characteristics)).
+  ([details](performance-tuning.md#what-vak-costs-per-call)).
 - `vak mcp --agent NAME` binds the server to one agent, so a client can't
   switch identity to reset its budget or drop its label. In 0.4.0 each call
   names its own agent.
