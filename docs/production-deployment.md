@@ -5,7 +5,7 @@ VAK is a library. It has no network server of its own: nothing listens on a port
 | Way | What runs | When to use it |
 |---|---|---|
 | Embedded | Your Rust program calls `Kernel::execute` | Your agent runtime is in Rust |
-| Python | Your Python program uses `vak.Kernel` (the native module) | Your agent runtime is in Python |
+| Python | Your Python program uses `vak.VakKernel` | Your agent runtime is in Python |
 | `vak mcp` | The `vak` binary serves the kernel's MCP server over stdio | An MCP client (an IDE, a desktop app, an agent framework) starts it |
 
 Whichever you pick, the same `KernelConfig` decides what is allowed and where the audit log goes.
@@ -46,7 +46,7 @@ The common settings can also come from the environment, `VAK_` plus the path wit
 
 ## Running `vak mcp`
 
-Install the binary with `cargo install --path cli`, then point your MCP client at it:
+Install the binary ([Installation](installation.md)), then point your MCP client at it:
 
 ```json
 {
@@ -58,7 +58,7 @@ Install the binary with `cargo install --path cli`, then point your MCP client a
 
 The client starts one `vak mcp` process per session and talks to it over stdin and stdout. Every `execute_skill` call goes through `Kernel::execute`, so it is decided by policy and recorded before it runs.
 
-The process acts for the agent named by `--agent` (default `anonymous`). Tool calls can't choose another agent: a call that sends a different `agent_id` is refused before policy sees it, so a client can't rename itself to get a fresh budget or drop its label. Give each client its own `--agent`.
+The process acts for the agent named by `--agent` (default `anonymous`). `--agent` is on `main` and ships in the next release; in 0.4.0 each call names its own agent, so leave the flag out. Tool calls can't choose another agent: a call that sends a different `agent_id` is refused before policy sees it, so a client can't rename itself to get a fresh budget or drop its label. Give each client its own `--agent`.
 
 ## Docker
 
@@ -97,6 +97,7 @@ Read [CHANGELOG.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-
 
 ## Further reading
 
-- [cli/README.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/cli/README.md): every `vak` command and its exit codes
+- [The vak command](cli.md): every command and its exit codes
+- [Configuration](configuration.md): every setting and its default
 - [Security hardening](security-hardening.md), [Performance tuning](performance-tuning.md), [Troubleshooting](troubleshooting.md)
 - [ARCHITECTURE.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/ARCHITECTURE.md), [API.md](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/API.md)
