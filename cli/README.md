@@ -5,8 +5,12 @@ The command line tool for the [Verifiable Agent Kernel](https://github.com/muzam
 ## Install
 
 ```bash
-cargo install --path cli            # from a clone of the repository
+cargo install vak-cli               # from crates.io; installs the `vak` command
+cargo install --path cli            # or from a clone of the repository
 ```
+
+Prebuilt binaries for Linux, macOS and Windows, with `SHA256SUMS`, are on the
+[releases page](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases).
 
 ## Try it
 
@@ -54,12 +58,13 @@ The refused call is in the log too: every decision is recorded before anything r
 ```json
 {
   "mcpServers": {
-    "vak": { "command": "vak", "args": ["mcp", "-c", "/path/to/vak.yaml", "--key", "/path/to/audit.key", "--agent", "claude-desktop"] }
+    "vak": { "command": "vak", "args": ["mcp", "-c", "/path/to/vak.yaml", "--key", "/path/to/audit.key"] }
   }
 }
 ```
 
-`--agent` names the agent every call from that client runs as, so its budget, labels and audit records stay with it. A tool call can't pick another agent: one that sends a different `agent_id` is refused. Give each client its own `vak mcp` with its own `--agent`. Without `--agent`, calls run as `anonymous`.
+**Unreleased:** in the next release, `vak mcp --agent NAME` (add
+`"--agent", "claude-desktop"` to `args`) names the agent every call from that client runs as, so its budget, labels and audit records stay with it. A tool call can't pick another agent: one that sends a different `agent_id` is refused. Give each client its own `vak mcp` with its own `--agent`. Without `--agent`, calls run as `anonymous`. In 0.4.0 there is no `--agent`, and each tool call names its agent in `agent_id`.
 
 ## License
 
