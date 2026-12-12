@@ -7,6 +7,14 @@
 //! - Supports batching for improved throughput
 //! - Provides metrics for monitoring queue depth and latency
 //!
+//! The pipeline runs your policy function and your handler; it isn't
+//! [`Kernel::execute`](super::Kernel::execute), so it runs no guards and
+//! writes no Merkle audit log. When the policy's allow carries a memory limit
+//! ([`PolicyDecision::memory_limit_bytes`]), the handler gets the call with
+//! [`ToolRequest::memory_limit_bytes`] set to the smaller of that limit and
+//! the call's own, so a handler that runs a WASM skill can hold it to the
+//! limit.
+//!
 //! # Architecture
 //!
 //! ```text
@@ -693,11 +701,21 @@ impl AsyncPipeline {
                     Err(PipelineError::PolicyError(reason.clone()))
                 }
                 PolicyDecision::Allow { .. } => {
-                    // Step 2: Execute the tool
+                    // Step 2: Execute the tool, under the tighter of the
+                    // call's own memory limit and the one the policy set.
+                    let request = match decision.memory_limit_bytes() {
+                        Some(limit) => {
+                            let bytes = envelope
+                                .request
+                                .memory_limit_bytes
+                                .map_or(limit, |own| own.min(limit));
+                            envelope.request.clone().with_memory_limit(bytes)
+                        }
+                        None => envelope.request.clone(),
+                    };
                     match timeout(
                         Duration::from_millis(timeout_ms),
                         tokio::task::spawn_blocking({
-                            let request = envelope.request.clone();
                             let handler = handler.clone();
                             move || handler(request)
                         }),
@@ -927,6 +945,45 @@ mod tests {
 
         let (handle, _pipeline) = result.unwrap();
         assert_eq!(handle.metrics().total_requests, 0);
+    }
+
+    /// The limit the handler saw for a call with `own` under a policy limit
+    /// of `policy`.
+    async fn handler_limit(own: Option<u64>, policy: Option<u64>) -> Option<u64> {
+        let handler = |req: ToolRequest| -> PipelineResult<serde_json::Value> {
+            Ok(serde_json::json!(req.memory_limit_bytes))
+        };
+        let policy_evaluator = move |_: &AgentId, _: &ToolRequest| {
+            let allow = PolicyDecision::allow("ok");
+            match policy {
+                Some(bytes) => allow.with_memory_limit(bytes),
+                None => allow,
+            }
+        };
+        let (handle, pipeline) =
+            AsyncPipeline::new(PipelineConfig::default(), handler, policy_evaluator)
+                .await
+                .unwrap();
+        let running = tokio::spawn(pipeline.run());
+        let mut request = create_test_request("grow");
+        request.memory_limit_bytes = own;
+        let response = handle
+            .submit(AgentId::new(), SessionId::new(), request)
+            .await
+            .unwrap();
+        handle.shutdown();
+        let _ = running.await;
+        serde_json::from_value(response.result.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_the_handler_gets_the_tighter_memory_limit() {
+        const MIB: u64 = 1024 * 1024;
+        assert_eq!(handler_limit(None, None).await, None);
+        assert_eq!(handler_limit(Some(MIB), None).await, Some(MIB));
+        assert_eq!(handler_limit(None, Some(MIB)).await, Some(MIB));
+        assert_eq!(handler_limit(Some(8 * MIB), Some(MIB)).await, Some(MIB));
+        assert_eq!(handler_limit(Some(MIB), Some(8 * MIB)).await, Some(MIB));
     }
 
     #[tokio::test]
