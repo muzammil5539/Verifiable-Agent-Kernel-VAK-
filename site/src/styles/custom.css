@@ -53,10 +53,8 @@
   padding: 1rem;
   border: 1px solid var(--sl-color-gray-5);
   border-radius: 0.6rem;
-  background: var(--sl-color-gray-7, var(--sl-color-black));
-}
-:root[data-theme='light'] .sl-markdown-content .mermaid {
-  background: var(--sl-color-white);
+  /* gray-7 is the near-white tint in light mode and a dark tint in dark mode. */
+  background: var(--sl-color-gray-7);
 }
 
 /* Sidebar group labels. */
