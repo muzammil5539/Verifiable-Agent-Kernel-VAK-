@@ -10,7 +10,7 @@ they are ignored, so check spelling.
 
 ## A complete file
 
-```yaml
+```yaml title="vak.yaml"
 name: vak-kernel
 max_concurrent_agents: 10
 max_execution_time: { secs: 30, nanos: 0 }

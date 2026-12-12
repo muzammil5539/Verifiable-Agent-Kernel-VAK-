@@ -1,6 +1,7 @@
 # VAK v2: a research-grounded architecture for the agent kernel library
 
-> **About this page.** This is the design document the 0.4.0 kernel was built
+> [!NOTE] About this page
+> This is the design document the 0.4.0 kernel was built
 > from. Its findings (K1, K2, ...) record what the code did when each was
 > written, and many have since been fixed. For what ships today, read
 > [How VAK works](concepts.md) and the [status page](status.md), which are

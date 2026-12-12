@@ -105,7 +105,8 @@ print(kernel.export_audit_receipt())  # the log's signed tree head
 
 ### Your own Python functions as tools
 
-> **Not in 0.4.0.** `kernel.guard()` and `register_tool()` are on `main` and
+> [!WARNING] Not in 0.4.0
+> `kernel.guard()` and `register_tool()` are on `main` and
 > ship in the next release. Until then, build the SDK from a clone
 > (`maturin develop --release --features python`).
 

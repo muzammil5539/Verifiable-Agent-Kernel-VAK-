@@ -6,7 +6,8 @@ the model makes then goes through VAK: the policy decides first (default deny),
 the decision is written to the audit log, and only an allowed call runs the
 function body.
 
-> **Unreleased.** `guard` and `register_tool` are on `main` and will be in the
+> [!WARNING] Unreleased
+> `guard` and `register_tool` are on `main` and will be in the
 > next release. The 0.4.0 package on PyPI doesn't have them, so build the
 > package from a checkout to use this page:
 >
