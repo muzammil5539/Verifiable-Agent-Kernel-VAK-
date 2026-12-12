@@ -20,8 +20,9 @@ and needs no model or API key. With a real agent, the model picks these calls
 and the guarded functions are handed to its framework as tools; the kernel's
 part doesn't change.
 
-Prerequisites (the native kernel module):
-    pip install verifiable-agent-kernel     # or, from a checkout: maturin develop
+Prerequisites: the native kernel module, built from main. ``kernel.guard``
+came after 0.4.0, so the PyPI package can't run this yet:
+    pip install maturin && maturin develop
 
 Run with:
     python examples/code_auditor_python.py
@@ -162,8 +163,7 @@ def build_kernel() -> VakKernel:
     if not kernel.has_native_kernel:
         sys.exit(
             "The native VAK module isn't installed, so there is no kernel to run tools.\n"
-            "Install it with `pip install verifiable-agent-kernel`, or run "
-            "`maturin develop` in a checkout."
+            "Build it in a checkout with `pip install maturin && maturin develop`."
         )
     kernel.register_agent(AgentConfig(
         agent_id=AGENT_ID,

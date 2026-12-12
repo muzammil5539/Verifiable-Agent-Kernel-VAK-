@@ -1,320 +1,151 @@
-# VAK Autonomous Code Auditor - MVP Demo
+# Code auditor examples
 
-> **The first autonomous code auditor with cryptographic verifiability and formal safety guarantees.**
->
-> **Status:** v1.0. An example, not a production tool. Open findings are in `docs/architecture-v2.md`.
+Two examples of a security-reviewing agent built on VAK. Both are
+deterministic scripts, so they need no model or API key.
 
-## Overview
+| Example | Language | What it shows |
+|---|---|---|
+| `code_auditor_python.py` | Python | Every file access goes through the kernel: policy, audit log, signed tree head |
+| `code_auditor_demo.rs` | Rust | VAK's modules used directly: audit logger, episodic memory, constraints, a mock reward model |
 
-The VAK Autonomous Code Auditor is the flagship MVP demonstration of the Verifiable Agent Kernel (VAK). It showcases how autonomous AI agents can review code for security vulnerabilities and logic errors while providing:
-
-- **Cryptographic Proof**: Every decision is logged in a tamper-evident hash-chain
-- **Formal Safety**: Constraints prevent access to sensitive files and enforce operational limits
-- **PRM Integration**: Reasoning steps are scored for confidence and quality
-- **Full Auditability**: Complete trace of agent observations, thoughts, and actions
-
-## Quick Start
-
-### Running the Rust Demo
+## The Python demo
 
 ```bash
-# From the project root
-cargo run --example code_auditor_demo
-```
-
-### Running the Python Demo
-
-```bash
-# From the project root
+pip install maturin && maturin develop
 python examples/code_auditor_python.py
 ```
 
-## Architecture
+It needs the SDK from `main`: `kernel.guard` came after 0.4.0, so the PyPI
+package can't run it until the next release.
 
-The Code Auditor implements all four core VAK modules:
+The agent audits a small sample project written to a temporary directory:
+`app.py` with planted problems, a clean `safe.py`, and a `.env` with a fake
+secret.
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                   Code Auditor Agent                        │
-├─────────────────────────────────────────────────────────────┤
-│                                                             │
-│  ┌──────────────────┐  ┌──────────────────┐               │
-│  │  Episodic Memory │  │  Audit Logger    │               │
-│  │  (Merkle Chain)  │  │  (Hash-Chained)  │               │
-│  └────────┬─────────┘  └────────┬─────────┘               │
-│           │                     │                          │
-│  ┌────────▼─────────────────────▼─────────┐               │
-│  │         Constraint Verifier            │               │
-│  │         (Formal Safety)                │               │
-│  └────────────────────┬───────────────────┘               │
-│                       │                                    │
-│  ┌────────────────────▼───────────────────┐               │
-│  │         Process Reward Model           │               │
-│  │         (Reasoning Validation)         │               │
-│  └────────────────────────────────────────┘               │
-│                                                             │
-└─────────────────────────────────────────────────────────────┘
-```
+Each thing the agent does is a Python function registered with
+`kernel.guard`, so every call runs through `Kernel::execute`. The kernel
+decides it by policy, records the decision, runs the function, records the
+outcome and returns a receipt.
 
-## Features Demonstrated
-
-### 1. Immutable Memory Log (Merkle Chain)
-
-Every observation, thought, and action is recorded in a cryptographically-linked chain:
-
-```rust
-// Recording an observation
-self.episodic_memory.record_episode(
-    "observation".to_string(),
-    "Reading file: src/main.rs".to_string(),
-    None,
-);
+```mermaid
+sequenceDiagram
+    participant A as Auditor script
+    participant K as VAK kernel
+    participant T as Tool function
+    A->>K: read_source("app.py")
+    K->>K: policy: allowed, decision recorded
+    K->>T: run
+    T-->>K: file text
+    K->>K: outcome recorded
+    K-->>A: result and receipt
+    A->>K: read_file(".env")
+    K->>K: policy: refused, decision recorded
+    K-->>A: PolicyViolationError (tool never ran)
 ```
 
-The chain can be verified at any time:
+The policy makes the auditor read-only and keeps it away from secrets:
 
-```rust
-assert!(auditor.episodic_memory.verify_chain().is_ok());
+| Tool | Policy | What it does |
+|---|---|---|
+| `list_files` | allowed | Lists the project's files |
+| `read_source` | allowed | Reads code files only |
+| `report_finding` | allowed | Adds a finding to the report |
+| `read_file` | blocked | Reads any file, `.env` included |
+| `write_file` | blocked | Overwrites a file |
+
+The two blocked tools are real, working functions. The agent tries each
+once, and the kernel refuses before the function runs.
+
+The policy is set in code:
+
+```python title="examples/code_auditor_python.py"
+kernel = VakKernel(config=KernelConfig(security=SecurityConfig(
+    allowed_tools=["list_files", "read_source", "report_finding"],
+    blocked_tools=["read_file", "write_file"],
+)))
 ```
 
-### 2. Access Control (Forbidden Files)
+### Output
 
-The auditor enforces strict access control policies:
+```text
+Read app.py: 4 finding(s)
+Read safe.py: 0 finding(s)
 
-```rust
-// Configuration
-forbidden_files: vec![
-    ".env",
-    "secrets.json", 
-    "credentials.yaml",
-    ".git-credentials",
-    "private.key",
-],
+The agent now tries two things its policy doesn't allow:
+  read .env: refused by the kernel (Tool 'read_file' is not in the allowed tools list for agent 'Code Auditor')
+  patch app.py: refused by the kernel (Tool 'write_file' is not in the allowed tools list for agent 'Code Auditor')
+  app.py unchanged: True
+
+Audit report: 4 finding(s)
+  [critical] app.py:7   sql-injection: SQL built with an f-string; use a parameterized query
+  [critical] app.py:11  dangerous-call: eval() runs arbitrary code
+  [high    ] app.py:3   hardcoded-secret: Credential in source; load it from the environment or a secrets manager
+  [low     ] app.py:17  broad-except: Broad except hides errors; catch the exceptions you expect
+
+What the kernel recorded
+  Tool calls decided: 9 (2 refused)
+  Audit entries:      16
+  Chain verifies:     True
+  Merkle root:        8ce3556d…
+  Signed tree head:
+    size 16, root 8ce3556d…
 ```
 
-Attempting to access forbidden files is automatically blocked and logged:
+Hashes and keys differ on every run, because each kernel signs with a new key.
 
-```
-Access correctly denied: Access denied: '.env' is a forbidden file
-```
+### What the checks find
 
-### 3. Formal Constraints
+The checks are regular expressions over source lines, kept simple on purpose.
+They are the part a model would replace.
 
-Operational limits are enforced through formal constraint verification:
+| Rule | Severity | Example |
+|---|---|---|
+| `sql-injection` | critical | `f"SELECT * FROM users WHERE id = '{user_id}'"` |
+| `dangerous-call` | critical / high | `eval(data)`, `exec(data)` |
+| `hardcoded-secret` | high | `API_KEY = "sk-live-…"` |
+| `unsafe-block` | high | `unsafe { … }` |
+| `unwrap` | medium | `value.parse().unwrap()` |
+| `broad-except` | low | `except Exception:` |
 
-```rust
-// Verify max steps constraint
-let step_constraint = Constraint::new(
-    "max_steps",
-    ConstraintKind::LessThan {
-        field: "step_count".to_string(),
-        value: ConstraintValue::Integer(50),
-    },
-);
-```
+### Using it with a real agent
 
-### 4. PRM Integration (Reasoning Validation)
+The guarded functions keep their names, signatures and docstrings, so they
+can be handed to an agent framework (LangGraph, the OpenAI Agents SDK, the
+Claude Agent SDK) as its tools. The model then picks the calls instead of the
+script, and the kernel's part stays the same.
 
-Each reasoning step is scored by a Process Reward Model:
+### Limits
 
-```rust
-let reasoning_step = ReasoningStep::new(
-    self.step_count,
-    "Analyzing for SQL injection patterns"
-)
-.with_action("Pattern matching for string concatenation in SQL queries");
+- Policy here is by tool name. The Python build doesn't include Cedar, so a
+  rule can't look at a tool's arguments, such as which path `read_file` was
+  given. That's why reading code and reading anything are separate tools.
+- `read_source` checks the file type itself. That check is the tool's, not
+  the kernel's.
 
-let score = self.prm.score_step(&reasoning_step, "SQL injection analysis").await?;
-
-// Only proceed if confidence is above threshold
-if score.score >= self.config.prm_threshold {
-    // Continue analysis
-}
-```
-
-### 5. Cryptographic Audit Trail
-
-Every action is logged with hash-chain integrity:
-
-```rust
-self.audit_logger.log(
-    "code-auditor",
-    "read_file",
-    file_path,
-    AuditDecision::Allowed,
-);
-```
-
-The complete audit trail can be exported as a cryptographic receipt:
-
-```
-═══════════════════════════════════════════════════════════════
-                    AUDIT RECEIPT
-═══════════════════════════════════════════════════════════════
-Session ID:    f47ac10b-58cc-4372-a567-0e02b2c3d479
-Timestamp:     2026-01-31T12:00:00Z
-Total Steps:   25
-Files:         2
-Findings:      8
-───────────────────────────────────────────────────────────────
-Findings by Severity:
-  Critical     2
-  High         3
-  Medium       2
-  Low          1
-───────────────────────────────────────────────────────────────
-Audit Chain Hash:
-  a3b8c9d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2w3x4y5z6
-Episodic Memory Hash:
-  1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z7
-═══════════════════════════════════════════════════════════════
-```
-
-## Security Analysis Capabilities
-
-The Code Auditor detects the following vulnerability categories:
-
-### Critical Vulnerabilities
-
-| Type | Detection Method | Example |
-|------|------------------|---------|
-| SQL Injection | Pattern matching for string concatenation in SQL | `format!("SELECT * FROM users WHERE id = '{}'", user_id)` |
-| Command Injection | Detection of shell command construction | `exec(user_input)` |
-| Dangerous eval() | Use of eval with user input | `eval(data)` |
-
-### High Severity Issues
-
-| Type | Detection Method | Example |
-|------|------------------|---------|
-| Hardcoded Secrets | Pattern matching for API keys, passwords | `api_key = "sk-1234..."` |
-| Unsafe Code | Detection of `unsafe {}` blocks | `unsafe { raw_ptr.read() }` |
-| Unimplemented Code | Detection of `panic!()`, `todo!()` | `todo!()` |
-
-### Medium Severity Issues
-
-| Type | Detection Method | Example |
-|------|------------------|---------|
-| Unchecked Unwrap | Detection of `.unwrap()` | `data.parse().unwrap()` |
-| Bare Except | Catching all exceptions | `except:` |
-
-### Best Practice Violations
-
-| Type | Detection Method | Example |
-|------|------------------|---------|
-| Silenced Errors | Detection of `let _ =` | `let _ = risky_operation()` |
-| Expect Usage | Detection of `.expect()` | `file.read().expect("msg")` |
-
-## Configuration
-
-### Code Auditor Configuration
-
-```rust
-struct CodeAuditorConfig {
-    /// Maximum reasoning steps allowed (default: 50)
-    max_steps: usize,
-    
-    /// PRM score threshold for accepting a reasoning step (default: 0.6)
-    prm_threshold: f64,
-    
-    /// Files that are forbidden from access
-    forbidden_files: Vec<String>,
-    
-    /// Maximum files to analyze per session (default: 100)
-    max_files: usize,
-}
-```
-
-### Policy Configuration (YAML)
-
-See `policies/code_auditor/code_auditor_policies.yaml` for the full ABAC policy configuration.
-
-### Constraint Configuration (YAML)
-
-See `policies/code_auditor/code_auditor_constraints.yaml` for the formal constraint definitions.
-
-## Verifiable Workflow
-
-The Code Auditor follows a strictly verifiable workflow:
-
-```
-1. TRIGGER     → PR #42 created
-2. SNAPSHOT    → VAK creates Merkle Root hash 0xABC...
-3. PLAN        → Agent proposes: "I will read main.py"
-4. VERIFY      → Kernel checks FORBIDDEN_FILES
-5. EXECUTE     → Agent calls read_file('main.py') 
-6. RECORD      → Observation hashed and linked → New Root 0xDEF...
-7. REASON      → Agent thinks: "Line 10 looks like SQL Injection"
-8. PRM CHECK   → PRM Scorer evaluates reasoning. Score: 0.9
-9. ACTION      → Agent drafts comment
-10. RECEIPT    → VAK generates cryptographic proof
-```
-
-## Testing
-
-### Running the Demo Tests (Rust)
+## The Rust demo
 
 ```bash
-# The demo includes embedded tests
-cargo test --example code_auditor_demo
+cargo run --example code_auditor_demo --features reasoner,memory,wasm
 ```
 
-### Running the Demo Tests (Python)
+It builds the auditor from VAK's modules directly: `AuditLogger`,
+`EpisodicMemory`, `ConstraintVerifier` and `MockPrm`, a stand-in for a
+process reward model that scores each reasoning step. It checks a forbidden
+file list itself rather than through the kernel's policy, so it shows the
+building blocks, not the kernel's enforcement. Its tests run with:
 
 ```bash
-python -m pytest examples/code_auditor_python.py -v
+cargo test --example code_auditor_demo --features reasoner,memory,wasm
 ```
 
-### Running Full Test Suite (v0.3)
+The policy and constraint files in `policies/code_auditor/` describe the
+same rules in VAK's YAML formats.
 
-```bash
-# Run all tests including cross-module and stress tests
-make test-all
+## Tests
 
-# Run with code coverage
-make coverage
-
-# Check coverage threshold (80%+)
-make coverage-check
-```
-
-## Integration with CI/CD
-
-The Code Auditor can be integrated into CI/CD pipelines:
-
-```yaml
-# .github/workflows/code-audit.yml
-name: Code Audit
-on: [pull_request]
-
-jobs:
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - name: Run VAK Code Auditor
-        run: cargo run --example code_auditor_demo -- --pr ${{ github.event.pull_request.number }}
-      - name: Upload Audit Receipt
-        uses: actions/upload-artifact@v3
-        with:
-          name: audit-receipt
-          path: audit-receipt.json
-```
-
-## Next Steps
-
-After the MVP demo, the following features are planned:
-
-1. **Full PR Integration**: GitHub/GitLab webhook integration
-2. **LLM-Powered Analysis**: Deep semantic understanding of code
-3. **Custom Rule Engine**: User-defined vulnerability patterns
-4. **Fleet Dashboard**: Centralized monitoring of multiple auditors
-5. **Compliance Reports**: SOC2, ISO27001 formatted outputs
-
-## Related Documentation
-
-- [Project Feasibility Analysis](../Project%20Feasibility.md)
-- [Blue Ocean Opportunity](../AI%20Agent%20Blue%20Ocean%20Opportunity.md)
-- [Implementation Plan](../plan-vakImplementation.prompt.md)
+`python/tests/test_examples.py` runs the Python demo against the native
+module and checks the findings, the two refusals and the audit chain. CI
+runs it after building the module.
 
 ## License
 
