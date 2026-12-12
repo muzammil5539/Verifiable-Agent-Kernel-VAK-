@@ -37,7 +37,9 @@ Three changes can affect existing code:
   `Default`. `ExecuteSkillToolHandler::new(kernel)` acts for `anonymous`; use
   `for_agent(kernel, agent)` for another agent. `ToolRequest` has a new
   public field, so code that builds it as a struct literal needs
-  `memory_limit_bytes: None`.
+  `memory_limit_bytes: None`. So do `PolicyDecision::Allow`, the YAML
+  `CedarRule` and `CedarDecision::Allow`; `PolicyDecision::allow(reason)`
+  builds an allow without naming the fields.
 - **Skill memory.** A skill now runs under its manifest's
   `permissions.max_memory_mb`, which is 64 MiB when the manifest doesn't set
   it. A skill that needs more than 64 MiB needs that field in its manifest,

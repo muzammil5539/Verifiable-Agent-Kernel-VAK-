@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Memory limits set by policy. A YAML `permit` rule takes `memory_limit_bytes`, and a Cedar `permit` policy takes `@memory_limit_bytes("…")`. The allow carries the smallest limit among the rules that permit the call (`PolicyDecision::memory_limit_bytes`), it is recorded in the audit log, and a WASM skill runs under the smallest of it and every other limit. A built-in or handler that a policy gives a limit is refused and recorded as `kernel.memory_limit`. A limit on a `forbid` rule or policy fails to load. `PolicyDecision::allow`, `with_constraints` and `with_memory_limit` build decisions.
 - `ToolRequest::with_memory_limit` and the `memory_limit_bytes` field: a per-call memory limit. A WASM skill runs under the smallest of it, the kernel's `resources.max_memory_mb` and its manifest's `max_memory_mb`; it can't raise either. A built-in or registered handler with a limit set is refused and recorded, since it runs in the kernel's process. The Python SDK's `memory_limit_bytes` now uses it instead of refusing every limit tighter than the kernel's.
 - Python: `VakKernel.register_tool(name, func)` registers a Python function as a kernel tool, and `VakKernel.guard(agent_id)` wraps one so every call goes through policy, budget and the audit log. A refused call never runs the function. `guard` keeps the function's name, docstring and signature, so framework tool decorators read the same schema.
 - `benches/overhead.rs` and `benches/python_overhead.py` measure what the kernel adds to one tool call. The measured numbers replace unmeasured estimates in the performance guide; CI's benchmark job runs the Rust one on every push to main.
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `PolicyDecision::Allow`, `policy::enforcer::CedarRule`, `policy::enforcer::Decision` and `policy::cedar::CedarDecision::Allow` have a new `memory_limit_bytes` field, so code that builds them with struct literal syntax needs `memory_limit_bytes: None`. Audit logs without the field read as before.
 - **Breaking:** `vak::memory::SecretScrubber` and its types are behind a new `secret-scrubbing` feature, off by default (`full` includes it). Nothing in the kernel calls the scrubber, so it is no longer exported as if it protected tool calls or the audit log. Code that uses it adds `features = ["secret-scrubbing"]`. In Python, `MemoryConfig.enable_secret_scrubbing` now defaults to `False` and says it isn't applied; it never was.
 - Datalog rule 3 lets an agent with the `read_sensitive` capability (`READ_SENSITIVE`) read a sensitive file. No default fact grants it.
 - `examples/code_auditor_python.py` now runs through the kernel. Its file reads and findings are guarded tools; the policy refuses its attempts to read `.env` or write a file, and it prints the audit chain check, Merkle root and signed tree head. It used to import nothing from `vak`. `python/tests/test_examples.py` runs it against the native module.

@@ -525,8 +525,9 @@ Outcome of policy evaluation.
 
 ```rust
 match decision {
-    PolicyDecision::Allow { reason, constraints } => {
-        // Action permitted, constraints may apply
+    PolicyDecision::Allow { reason, constraints, memory_limit_bytes } => {
+        // Action permitted. A memory limit, if set, holds for a WASM skill;
+        // a built-in or handler given one is refused instead.
     }
     PolicyDecision::Deny { reason, violated_policies } => {
         // Action blocked

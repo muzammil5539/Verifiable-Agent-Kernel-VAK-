@@ -292,10 +292,14 @@ request path. In order of leverage:
       manifest's limits, and the Python binding passes it. Built-ins and
       handlers run in-process, so a call to one with a limit is refused.
 
-- [ ] **Limits set by guards or policy.** Guards can refuse a call but not
-      tighten its limits. This needs a decision on how a constraint reaches
-      the executor (a field on `PolicyDecision::Allow`, or a guard verdict
-      that carries limits).
+- [x] **Limits set by policy.** `PolicyDecision::Allow` carries a
+      `memory_limit_bytes`, set by a YAML permit rule's `memory_limit_bytes`
+      or a Cedar policy's `@memory_limit_bytes`; the smallest holds.
+      `tests/policy_memory_limits.rs`.
+
+- [ ] **Limits set by guards.** Guards can refuse a call but not tighten its
+      limits. A guard verdict would need to carry one. The config allowlist
+      (`security.allowed_tools`) sets no limit either.
 
 - [x] **Python SDK silently substitutes a fake kernel.** `VakKernel` falls back
       to `_StubKernel` — a pure-Python in-memory imitation with no policy
