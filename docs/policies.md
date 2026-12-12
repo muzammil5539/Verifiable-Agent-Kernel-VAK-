@@ -116,6 +116,7 @@ Each rule has:
 | `principal`, `action`, `resource` | Patterns, matched against the call. |
 | `conditions` | Optional. Every condition must hold for the rule to apply. |
 | `description` | Optional. Used in the decision's reason. |
+| `memory_limit_bytes` | Optional, on `permit` rules only, and on `main` (unreleased). See [Memory limits](#memory-limits). |
 
 ### How a call is evaluated
 
@@ -132,6 +133,32 @@ When a condition can't be evaluated (an unknown attribute, a malformed
 expression, or a comparison between mismatched types), the kernel fails
 closed: a `forbid` rule treats it as holding and denies, and a `permit` rule
 treats it as not holding and doesn't grant.
+
+### Memory limits
+
+On `main` (unreleased), a `permit` rule can cap the memory a call it allows
+may use:
+
+```yaml
+  - id: "untrusted-skills-get-16-mib"
+    effect: "permit"
+    principal: "Agent::*"
+    action: "Action::\"Tool::execute\""
+    resource: "Tool::\"scrape_*"
+    memory_limit_bytes: 16777216
+```
+
+When several matching `permit` rules set a limit, the smallest holds,
+whatever order they're in. The limit is recorded with the decision in the
+audit log. A WASM skill then runs under the smallest of this limit, the
+call's own `memory_limit_bytes`, its manifest's `permissions.max_memory_mb`
+and `resources.max_memory_mb`. Built-in tools and registered handlers run in
+the kernel's own process, where a limit can't hold, so a call to one that a
+rule gives a limit is refused and recorded, and nothing runs. Keep limits on
+rules whose resource patterns name skills.
+
+A `forbid` rule with `memory_limit_bytes` doesn't load, since a forbid never
+lets a call run.
 
 ### What a tool call looks like to a rule
 
@@ -236,6 +263,19 @@ The kernel refuses to start with a schema that doesn't accept what it
 supplies, and denies any request that doesn't match the schema. Agent
 attributes must be declared in the schema too, or that agent's calls are
 denied.
+
+On `main` (unreleased), a `permit` policy can set a memory limit with an
+annotation, which works as [`memory_limit_bytes`](#memory-limits) does in
+YAML rules. When several permitting policies set one, the smallest holds:
+
+```cedar
+@id("scrapers-get-16-mib")
+@memory_limit_bytes("16777216")
+permit (principal, action in Vak::Action::"call", resource == Vak::Tool::"scrape_page");
+```
+
+The value is a whole number of bytes. Policies with any other value, or with
+the annotation on a `forbid`, don't load.
 
 Examples are in `policies/cedar/`: `default.cedar`, a payments example and a
 labels example ([ADR 0008](adr/0008-cedar-policies-through-the-cedar-policy-crate.md),

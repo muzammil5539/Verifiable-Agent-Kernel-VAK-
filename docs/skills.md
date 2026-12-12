@@ -24,7 +24,8 @@ flowchart LR
 - **Memory:** up to `resources.max_memory_mb` (default 256 MB). On `main`
   (unreleased), a skill also gets no more than its manifest's
   `permissions.max_memory_mb`, which is 64 MB when the manifest doesn't set
-  it, or a smaller limit the call asks for.
+  it, or a smaller limit the call asks for or the
+  [policy sets](policies.md#memory-limits).
 - **Fuel:** 10 million units, roughly that many instructions, per call.
 - **Time:** `max_execution_time` (default 30 seconds) of wall-clock time.
 - **No host access.** The kernel links no host functions into skills: no

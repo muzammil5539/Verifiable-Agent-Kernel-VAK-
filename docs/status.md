@@ -166,6 +166,9 @@ This documentation is built from `main`, so pages that use them say so.
   `memory_limit_bytes` in Python hold a WASM skill to a tighter limit than the
   kernel's. A skill's manifest `permissions.max_memory_mb` (64 MiB when unset)
   is now enforced too.
+- Memory limits set by policy: a YAML `permit` rule's `memory_limit_bytes` or
+  a Cedar policy's `@memory_limit_bytes` caps the calls it allows, and the
+  smallest limit holds.
 - `serde_yaml` replaced with `serde-saphyr`.
 
 ## Reporting problems
