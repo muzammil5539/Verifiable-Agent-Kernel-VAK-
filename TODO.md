@@ -298,9 +298,13 @@ request path. In order of leverage:
       or a Cedar policy's `@memory_limit_bytes`; the smallest holds.
       `tests/policy_memory_limits.rs`.
 
-- [ ] **Limits set by guards.** Guards can refuse a call but not tighten its
-      limits. A guard verdict would need to carry one. The config allowlist
-      (`security.allowed_tools`) sets no limit either.
+- [x] **Limits set by guards.** `GuardVerdict::Limit` lets a call through
+      under a memory limit; the smallest of every guard's, the policy's and
+      the call's holds. `tests/guard_memory_limits.rs`.
+
+- [ ] **Limits from the config allowlist.** `security.allowed_tools` sets no
+      memory limit, so a kernel on the config policy can't cap a skill
+      except with a guard or a per-call limit.
 
 - [x] **Python SDK silently substitutes a fake kernel.** `VakKernel` falls back
       to `_StubKernel` — a pure-Python in-memory imitation with no policy

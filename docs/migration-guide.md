@@ -39,7 +39,10 @@ Three changes can affect existing code:
   public field, so code that builds it as a struct literal needs
   `memory_limit_bytes: None`. So do `PolicyDecision::Allow`, the YAML
   `CedarRule` and `CedarDecision::Allow`; `PolicyDecision::allow(reason)`
-  builds an allow without naming the fields.
+  builds an allow without naming the fields. A guard verdict can now be
+  `GuardVerdict::Limit`, recorded as `"verdict": "limit"` with
+  `memory_limit_bytes` and `reason`, so code that reads guard verdicts from
+  the audit log needs to expect it.
 - **Skill memory.** A skill now runs under its manifest's
   `permissions.max_memory_mb`, which is 64 MiB when the manifest doesn't set
   it. A skill that needs more than 64 MiB needs that field in its manifest,

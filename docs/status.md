@@ -167,6 +167,8 @@ This documentation is built from `main`, so pages that use them say so.
 - Memory limits set by policy: a YAML `permit` rule's `memory_limit_bytes` or
   a Cedar policy's `@memory_limit_bytes` caps the calls it allows, and the
   smallest limit holds.
+- Memory limits set by guards: a guard can answer `GuardVerdict::limit` to let
+  a call through under a memory limit.
 - `serde_yaml` replaced with `serde-saphyr`.
 
 ## Reporting problems
