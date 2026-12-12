@@ -83,8 +83,8 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
    binding (declare a label, read the result's), value handles so arguments
    can carry their own labels, an AgentDojo benchmark harness, and freeing an
    agent's label when it ends.
-3. **Per-call resource limits.** A memory field on `ToolRequest`, so a call
-   can ask for a lower limit than the kernel's per-skill default.
+3. **Limits set by guards or policy.** A guard can refuse a call but can't
+   tighten its limits yet.
 4. **Signed S3 uploads** (AWS Signature V4), so the audit log can be archived
    to S3-compatible storage, then cross-region consistency checks.
 5. **Verified marketplace installs.** The registry delivers a manifest signed
@@ -138,7 +138,8 @@ These hold in 0.4.0 and on `main`.
   `AgentConfig.memory_limit_bytes` defaults to 128 MiB, and `execute_tool`
   refuses a call whose limit is below the kernel's. Set
   `resources.max_memory_mb: 128` in the file, or pass a larger
-  `memory_limit_bytes`.
+  `memory_limit_bytes`. On `main`, the same setup still refuses calls to
+  built-in tools and Python functions.
 - **`require_registered_agents` and the `vak` command.** The command
   registers no agents, so with this setting on it refuses every call.
 - **`vak check` decides from the rules alone.** It doesn't run guards, so a
@@ -164,6 +165,10 @@ This documentation is built from `main`, so pages that use them say so.
   borrowed".
 - Randomized tests and nightly fuzzing for everything a verifier reads:
   proofs, receipts, audit log files, MCP messages and YAML config.
+- Per-call memory limits: `ToolRequest::with_memory_limit` in Rust and
+  `memory_limit_bytes` in Python hold a WASM skill to a tighter limit than the
+  kernel's. A skill's manifest `permissions.max_memory_mb` (64 MiB when unset)
+  is now enforced too.
 - `serde_yaml` replaced with `serde-saphyr`.
 
 ## Reporting problems

@@ -28,14 +28,20 @@ package. The 0.1.0 to 1.0.0 headings in the
 
 The `[Unreleased]` section of the [changelog](changelog.md) lists what is on
 `main`. Nothing there changes the configuration file or the audit log format.
-Two changes can affect existing code:
+Three changes can affect existing code:
 
 - **MCP clients.** `vak mcp` binds one agent to the server (`--agent NAME`,
   default `anonymous`). The tools no longer take `agent_id`, and a call that
   sends a different one is refused.
 - **Rust.** `VerifyPlanToolHandler` becomes a struct with `new(agent)` and
   `Default`. `ExecuteSkillToolHandler::new(kernel)` acts for `anonymous`; use
-  `for_agent(kernel, agent)` for another agent.
+  `for_agent(kernel, agent)` for another agent. `ToolRequest` has a new
+  public field, so code that builds it as a struct literal needs
+  `memory_limit_bytes: None`.
+- **Skill memory.** A skill now runs under its manifest's
+  `permissions.max_memory_mb`, which is 64 MiB when the manifest doesn't set
+  it. A skill that needs more than 64 MiB needs that field in its manifest,
+  and a re-signed manifest.
 
 The Python package gains `guard` and `register_tool`, and two threads can
 call one kernel at once.
