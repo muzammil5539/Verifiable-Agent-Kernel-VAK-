@@ -69,7 +69,7 @@ each problem with file and line evidence.
 | A2A messaging | Standalone | An in-process message bus, not the A2A HTTP protocol; signatures are not set or checked (finding I2). |
 | `SecretScrubber` | Standalone | Feature `secret-scrubbing`, off by default. Redacts correctly, but nothing in the kernel calls it: tool calls and the audit log aren't scrubbed. |
 | S3 and multi-region audit archives | Uploads only | Each flush stores one gzipped JSONL object, signed with AWS Signature V4, and keeps its buffer until every required region has it. Tested against AWS's signing examples and a local stand-in, not yet against S3 or MinIO. `check_consistency` fails: regions aren't read back (finding K12). |
-| Skill marketplace installs | Verified | With signature checks on (the default), `install` writes only a manifest signed by a key in `trusted_keys` over the binary it downloaded, and the kernel checks it again at load ([ADR 0024](adr/0024-marketplace-installs-verify-the-publishers-signed-manifest.md)). Dependency version ranges are read as exact versions (finding K14). |
+| Skill marketplace installs | Verified | With signature checks on (the default), `install` writes only a manifest signed by a key in `trusted_keys` over the binary it downloaded, and the kernel checks it again at load ([ADR 0024](adr/0024-marketplace-installs-verify-the-publishers-signed-manifest.md)). Dependency ranges resolve to the highest version that isn't yanked. |
 
 ## In development
 
@@ -83,12 +83,10 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
    tighten its limits yet.
 3. **S3 archives, the rest.** Uploads are signed; next, cross-region
    consistency checks and a CI run against MinIO.
-4. **Marketplace dependency ranges.** Resolve a dependency's version range
-   instead of reading it as an exact version.
-5. **High-risk actions through the reasoner.** Route calls marked high-risk
+4. **High-risk actions through the reasoner.** Route calls marked high-risk
    through PRM, Datalog and Z3 before they run, and decide what happens when
    `z3` isn't installed.
-6. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
+5. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
    `cedar-policy` still depends on it, and VAK's public types use
    `chrono::DateTime`, so the switch is a breaking change for a later release.
 

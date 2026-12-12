@@ -48,6 +48,9 @@ hex = "0.4"
 ed25519-dalek = "3.0"
 rand = "0.8"
 
+# Skill dependency version ranges
+semver = "1.0"
+
 # Database (Issue #4)
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 
@@ -164,6 +167,7 @@ sha2.workspace = true
 hex.workspace = true
 ed25519-dalek.workspace = true
 rand.workspace = true
+semver.workspace = true
 rusqlite.workspace = true
 uuid.workspace = true
 chrono.workspace = true

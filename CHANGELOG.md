@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Marketplace dependencies resolve version ranges. A `SkillDependency::version_req` is read as a Cargo-style semver requirement, and `install` picks the highest version the registry lists that matches and isn't yanked (prereleases need `allow_prerelease`). It used to be fetched as an exact version, so a range never resolved. A bare `1.0.0` now accepts any 1.x from 1.0.0; write `=1.0.0` to pin it. A requirement that doesn't parse fails with `DependencyResolutionFailed`.
 - **Breaking:** `MarketplaceError::InvalidSignature` has a `reason` field, and `MarketplaceConfig` a `trusted_keys` field, so code that builds them with struct literal syntax needs them. Configs without `trusted_keys` read as before.
 - **Breaking:** `S3Config` and `multi_region::RegionConfig` have a new `session_token` field (`with_session_token`), so code that builds them with struct literal syntax needs `session_token: None`. Configs without the field read as before.
 - **Breaking:** `PolicyDecision::Allow`, `policy::enforcer::CedarRule`, `policy::enforcer::Decision` and `policy::cedar::CedarDecision::Allow` have a new `memory_limit_bytes` field, so code that builds them with struct literal syntax needs `memory_limit_bytes: None`. Audit logs without the field read as before.

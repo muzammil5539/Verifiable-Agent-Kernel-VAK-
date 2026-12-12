@@ -140,14 +140,13 @@ fn check_name(name: &str) -> Result<(), MarketplaceError> {
     }
 }
 
-/// Refuses a version that isn't [`is_safe_component`]. A dependency's
-/// `version_req` is used as an exact version: ranges aren't resolved.
+/// Refuses a version that isn't [`is_safe_component`].
 fn check_version(version: &str) -> Result<(), MarketplaceError> {
     if is_safe_component(version) {
         Ok(())
     } else {
         Err(MarketplaceError::InvalidVersion(format!(
-            "{version:?}: a version is 1-{MAX_COMPONENT_LEN} letters, digits, '.', '-', '_' or '+', starting with a letter or digit (ranges aren't resolved)"
+            "{version:?}: a version is 1-{MAX_COMPONENT_LEN} letters, digits, '.', '-', '_' or '+', starting with a letter or digit"
         )))
     }
 }
@@ -324,7 +323,10 @@ pub struct Publisher {
 pub struct SkillDependency {
     /// Dependency skill name
     pub name: String,
-    /// Version requirement (semver)
+    /// The versions it accepts, as a Cargo-style semver requirement:
+    /// `1.2.0` and `^1.2.0` accept 1.2.0 up to, not including, 2.0.0;
+    /// `=1.2.0` accepts that version alone. `install` picks the highest the
+    /// registry lists that isn't yanked.
     pub version_req: String,
     /// Is optional dependency
     pub optional: bool,
@@ -1095,7 +1097,10 @@ impl MarketplaceClient {
         chain.push(name.to_string());
         let mut dependencies = Vec::new();
         for dep in skill.dependencies.iter().filter(|dep| !dep.optional) {
-            let installed = Box::pin(self.install_in(&dep.name, &dep.version_req, chain)).await;
+            let installed = match self.resolve(dep).await {
+                Ok(version) => Box::pin(self.install_in(&dep.name, &version, chain)).await,
+                Err(e) => Err(e),
+            };
             match installed {
                 Ok(result) => dependencies.push(result),
                 Err(e) => {
@@ -1151,6 +1156,40 @@ impl MarketplaceClient {
         );
 
         Ok(result)
+    }
+
+    /// The highest version of `dep` that its requirement accepts, the
+    /// registry lists and hasn't yanked. A prerelease needs
+    /// `allow_prerelease` and a requirement that names one, as in Cargo.
+    async fn resolve(&self, dep: &SkillDependency) -> Result<String, MarketplaceError> {
+        check_name(&dep.name)?;
+        let unresolved = |why: String| {
+            MarketplaceError::DependencyResolutionFailed(format!(
+                "{} {}: {why}",
+                dep.name, dep.version_req
+            ))
+        };
+        let req = semver::VersionReq::parse(&dep.version_req)
+            .map_err(|e| unresolved(format!("not a version requirement: {e}")))?;
+        let skill = self.get_skill(&dep.name).await?;
+        // Listed as the registry spells them, highest first.
+        let mut candidates: Vec<(semver::Version, &String)> = skill
+            .versions
+            .iter()
+            .filter(|v| check_version(v).is_ok())
+            .filter_map(|v| Some((semver::Version::parse(v).ok()?, v)))
+            .filter(|(v, _)| req.matches(v))
+            .filter(|(v, _)| self.config.allow_prerelease || v.pre.is_empty())
+            .collect();
+        candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        for (_, version) in candidates {
+            if !self.get_version(&dep.name, version).await?.yanked {
+                return Ok(version.clone());
+            }
+        }
+        Err(unresolved(
+            "the registry lists no version that matches and isn't yanked".to_string(),
+        ))
     }
 
     /// The manifest an unverified install writes: the registry's listing,
@@ -2005,8 +2044,13 @@ mod tests {
             !dir.path().join("installed").join("calc").exists(),
             "nothing written"
         );
+        // A requirement isn't a path: it is parsed as a range first.
         let err = client.install("versioned", "1.0.0").await.unwrap_err();
-        assert!(matches!(err, MarketplaceError::InvalidVersion(_)), "{err}");
+        assert!(
+            matches!(err, MarketplaceError::DependencyResolutionFailed(_)),
+            "{err}"
+        );
+        assert!(!dir.path().join("x").exists());
 
         let before = registry.requests().len();
         for name in ["../calc", "calc/x", "", ".hidden", "a?b", &"a".repeat(129)] {
@@ -2120,6 +2164,58 @@ mod tests {
             Err(MarketplaceError::VersionNotFound { .. })
         ));
         assert!(is_prerelease("1.0.0-rc.1+build") && !is_prerelease("1.0.0+build-5"));
+    }
+
+    #[tokio::test]
+    async fn test_dependency_ranges_resolve_to_the_highest_usable_version() {
+        // A version_req used to be fetched as an exact version, so `^1.0`
+        // asked the registry for a version named "^1.0".
+        let registry = Registry::start().await;
+        let versions = ["1.0.0", "1.2.0", "1.3.0", "1.4.0-beta", "2.0.0"];
+        let lib = skill("mathlib", &versions);
+        for v in versions {
+            registry.publish(&lib, v, format!("\0asm mathlib {v}").as_bytes());
+        }
+        let mut yanked = release("1.3.0", b"\0asm mathlib 1.3.0");
+        yanked.yanked = true;
+        registry.route(
+            "GET /skills/mathlib/versions/1.3.0",
+            ok(serde_json::to_vec(&yanked).unwrap()),
+        );
+        let (client, _dir) = connect(&registry, |c| MarketplaceConfig {
+            allow_prerelease: false,
+            ..c
+        })
+        .await;
+
+        let cases = [
+            ("^1.0", Ok("1.2.0")),  // 1.3.0 is yanked, 1.4.0-beta a prerelease
+            ("1.0.0", Ok("1.2.0")), // bare means caret, as in Cargo
+            ("=1.0.0", Ok("1.0.0")),
+            (">=1.0.0", Ok("2.0.0")),
+            ("~1.3", Err("isn't yanked")),
+            ("^3", Err("isn't yanked")),
+            ("not a range", Err("not a version requirement")),
+        ];
+        for (n, (req, expected)) in cases.into_iter().enumerate() {
+            let name = format!("app-{n}");
+            let mut app = skill(&name, &["1.0.0"]);
+            app.dependencies = vec![dependency("mathlib", req, false)];
+            registry.publish(&app, "1.0.0", b"\0asm app");
+            match (client.install(&name, "1.0.0").await, expected) {
+                (Ok(installed), Ok(version)) => {
+                    assert_eq!(installed.dependencies[0].version, version, "{req}")
+                }
+                (Err(e), Err(reason)) => {
+                    assert!(
+                        matches!(e, MarketplaceError::DependencyResolutionFailed(_)),
+                        "{req}: {e}"
+                    );
+                    assert!(e.to_string().contains(reason), "{req}: {e}");
+                }
+                (got, expected) => panic!("{req}: got {got:?}, expected {expected:?}"),
+            }
+        }
     }
 
     #[tokio::test]
