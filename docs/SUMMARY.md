@@ -2,6 +2,11 @@
 
 [Introduction](introduction.md)
 
+# Getting started
+
+- [Installation](installation.md)
+- [Quick start](quickstart.md)
+
 # Using VAK
 
 - [The vak command](cli.md)

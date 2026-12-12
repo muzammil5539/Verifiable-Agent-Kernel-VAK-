@@ -51,9 +51,8 @@ each problem with file and line evidence.
 |---|---|---|
 | Rust crate [`vak`](https://crates.io/crates/vak) | Stable | The library. |
 | [`vak` command](cli.md) (crate `vak-cli`) | Stable | `run`, `check`, `audit verify`, `audit head`, `receipt verify`, `keygen`, `pubkey`, `mcp`. Prebuilt binaries on the GitHub release. |
-| MCP server (`vak mcp`) | Stable | Every `execute_skill` call goes through `Kernel::execute`. The agent is bound to the server process. Speaks MCP protocol `2024-11-05`. |
-| Python SDK ([`verifiable-agent-kernel`](https://pypi.org/project/verifiable-agent-kernel/)) | Stable | abi3 wheels for Python 3.9 and up. `kernel.guard()` and `register_tool()` put Python functions behind the kernel. |
-| Agent framework examples | Stable | LangGraph, OpenAI Agents SDK, Claude Agent SDK. See [Agent frameworks](integrations.md). |
+| MCP server (`vak mcp`) | Stable | Every `execute_skill` call goes through `Kernel::execute`. Speaks MCP protocol `2024-11-05`. |
+| Python SDK ([`verifiable-agent-kernel`](https://pypi.org/project/verifiable-agent-kernel/)) | Stable | abi3 wheels for Python 3.9 and up. `execute_tool` runs built-in tools and signed skills through `Kernel::execute`. |
 | Docker image | Stable | Build it from the repository's `Dockerfile`. The release workflow can push it to GHCR, but no image is published yet. |
 
 ### Research modules
@@ -115,17 +114,46 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
   depends on it.
 - CI checks that are required before a merge to `main`.
 
-## Recently finished
+## Known limitations
 
-Since 0.4.0 (see the `[Unreleased]` section of the
-[changelog](changelog.md)):
+These hold in 0.4.0 and on `main`.
 
-- `kernel.guard()` and `register_tool()` in the Python SDK.
+- **The audit log grows without limit.** `audit.max_log_size_bytes` and
+  `audit.retention_count` are read but not applied, and the kernel keeps every
+  entry in memory as well as on disk. Plan for restarts on long-running
+  deployments.
+- **Some settings are accepted but unused.** `security.require_signed_requests`,
+  `audit.log_level`, `audit.include_bodies`, `policy.enable_caching`,
+  `policy.cache_ttl_seconds` and the `resources` limits other than
+  `max_memory_mb` change nothing yet. [Configuration](configuration.md) marks
+  each one.
+- **YAML rules can't read tool arguments.** They see the agent, the tool's
+  name and attributes, and labels. Use Cedar for per-tool argument checks.
+- **Python `execute_tool` wraps its arguments.** A tool receives
+  `{"action": ..., "params": ...}`, which the built-in `calculator` doesn't
+  accept, so it fails from Python. `echo`, host tools and skills written for
+  that shape work.
+- **`vak check` decides from the rules alone.** It doesn't run guards, so a
+  call it allows can still be refused by a guard at `vak run`.
+
+## On `main`, not yet released
+
+These are merged and tested but came after 0.4.0, so the crates.io and PyPI
+packages don't have them yet. They ship in the next release; the
+`[Unreleased]` section of the [changelog](changelog.md) has the details.
+This documentation is built from `main`, so pages that use them say so.
+
+- `kernel.guard()` and `register_tool()` in the Python SDK, which put your own
+  Python functions behind the kernel, and examples for LangGraph, the OpenAI
+  Agents SDK and the Claude Agent SDK ([Agent frameworks](integrations.md)).
 - Measured per-call overhead: about 30 µs for an allowed call with the log in
   memory, about 0.5 ms with the log flushed to disk
   ([details](performance-tuning.md#performance-characteristics)).
-- The MCP server binds its agent at start, so a client can't switch identity
-  to reset its budget or drop its label.
+- `vak mcp --agent NAME` binds the server to one agent, so a client can't
+  switch identity to reset its budget or drop its label. In 0.4.0 each call
+  names its own agent.
+- Two Python `execute_tool` calls at once no longer fail with "Already
+  borrowed".
 - Randomized tests and nightly fuzzing for everything a verifier reads:
   proofs, receipts, audit log files, MCP messages and YAML config.
 - `serde_yaml` replaced with `serde-saphyr`.
