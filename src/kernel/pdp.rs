@@ -19,12 +19,14 @@
 //! `security.blocked_tools` is denied before the engine is asked
 //! (docs/adr/0017).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use tracing::{info, warn};
 
 use super::config::{DefaultPolicyDecision, KernelConfig, PolicyFormat};
+use super::guard::tool_pattern_matches;
 use super::ifc::{Label, LabelConfig, Readers};
 use super::ports::{PolicyDecisionPoint, PolicyRequest};
 use super::types::PolicyDecision;
@@ -316,6 +318,67 @@ impl PolicyDecisionPoint for Blocklist {
 
     /// The wrapped decision point's name: the blocklist decides only what
     /// the configuration says outright.
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+}
+
+/// Adds `security.tool_memory_limit_bytes` to every allow the decision
+/// point it wraps makes.
+///
+/// Like [`Blocklist`], the kernel wraps its decision point in one whenever
+/// the table isn't empty, whatever that decision point is. An allow keeps a
+/// smaller limit it already carries, so a policy rule can tighten the
+/// configured limit but not loosen it.
+#[derive(Debug)]
+pub struct MemoryLimits {
+    limits: BTreeMap<String, u64>,
+    inner: Arc<dyn PolicyDecisionPoint>,
+}
+
+impl MemoryLimits {
+    /// `inner`, with `limits` added to its allows; `inner` itself when
+    /// `limits` is empty.
+    #[must_use]
+    pub fn wrap(
+        limits: BTreeMap<String, u64>,
+        inner: Arc<dyn PolicyDecisionPoint>,
+    ) -> Arc<dyn PolicyDecisionPoint> {
+        if limits.is_empty() {
+            inner
+        } else {
+            Arc::new(Self { limits, inner })
+        }
+    }
+
+    /// The decision point this one wraps.
+    #[must_use]
+    pub fn inner(&self) -> &Arc<dyn PolicyDecisionPoint> {
+        &self.inner
+    }
+
+    /// The smallest limit whose pattern matches `tool`, if any.
+    #[must_use]
+    pub fn limit_for(&self, tool: &str) -> Option<u64> {
+        self.limits
+            .iter()
+            .filter(|(pattern, _)| tool_pattern_matches(pattern, tool))
+            .map(|(_, bytes)| *bytes)
+            .min()
+    }
+}
+
+#[async_trait]
+impl PolicyDecisionPoint for MemoryLimits {
+    async fn decide(&self, req: &PolicyRequest<'_>) -> PolicyDecision {
+        let decision = self.inner.decide(req).await;
+        match self.limit_for(&req.request.tool_name) {
+            Some(bytes) if decision.is_allowed() => decision.with_memory_limit(bytes),
+            _ => decision,
+        }
+    }
+
+    /// The wrapped decision point's name: this one only adds limits.
     fn name(&self) -> &str {
         self.inner.name()
     }

@@ -133,7 +133,25 @@ impl KernelConfig {
     ///   threshold outside `0.0..=1.0` or a `max_input_length` of 0
     /// - a `policy.min_assurance` tool pattern is malformed, or requires
     ///   `experimental`
+    /// - a `security.tool_memory_limit_bytes` tool pattern is malformed, or
+    ///   its limit is 0
     pub fn validate(&self) -> Result<(), KernelError> {
+        for (pattern, bytes) in &self.security.tool_memory_limit_bytes {
+            validate_tool_pattern(pattern)
+                .and_then(|()| {
+                    if *bytes == 0 {
+                        Err(format!(
+                            "the limit for '{pattern}' is 0 bytes, which no call can run under"
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .map_err(|message| KernelError::InvalidConfiguration {
+                    message: format!("security.tool_memory_limit_bytes: {message}"),
+                })?;
+        }
+
         for (pattern, level) in &self.policy.min_assurance {
             validate_tool_pattern(pattern)
                 .and_then(|()| validate_required_level(*level))
@@ -486,6 +504,26 @@ pub struct SecurityConfig {
     #[serde(default)]
     pub blocked_tools: Vec<String>,
 
+    /// Memory limits by tool, in bytes: a tool pattern (`*`, `prefix*`,
+    /// `*suffix` or an exact name) to the most linear memory one call may
+    /// use.
+    ///
+    /// It applies to every call a decision point allows, whatever decides
+    /// policy: config, YAML or Cedar policies, or an embedder's own. Of the
+    /// patterns that match a call, the smallest limit holds, and the call
+    /// runs under the smallest of it and any limit a policy rule, a guard or
+    /// the call itself sets. Only a WASM skill can hold a per-call limit, so
+    /// a call to a built-in tool or handler that a pattern matches is
+    /// refused: name skills here, not `*`.
+    ///
+    /// ```yaml
+    /// security:
+    ///   tool_memory_limit_bytes:
+    ///     "scrape_*": 16777216
+    /// ```
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tool_memory_limit_bytes: BTreeMap<String, u64>,
+
     /// Whether to enable rate limiting.
     #[serde(default = "default_true")]
     pub enable_rate_limiting: bool,
@@ -543,6 +581,7 @@ impl Default for SecurityConfig {
                 .map(|s| (*s).to_string())
                 .collect(),
             blocked_tools: Vec::new(),
+            tool_memory_limit_bytes: BTreeMap::new(),
             enable_rate_limiting: true,
             max_requests_per_minute: default_rate_limit(),
             require_registered_agents: false,

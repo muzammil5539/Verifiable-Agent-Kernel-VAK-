@@ -109,7 +109,7 @@ pub use self::identity::{AgentRecord, AgentStatus, InMemoryAgentRegistry, Regist
 pub use self::ifc::{Integrity, Label, LabelConfig, Labeled, Readers, Source, SourceLabel};
 #[cfg(feature = "cedar")]
 pub use self::pdp::CedarPolicy;
-pub use self::pdp::{Blocklist, ConfigPolicy, DenyAll, EnforcerPolicy};
+pub use self::pdp::{Blocklist, ConfigPolicy, DenyAll, EnforcerPolicy, MemoryLimits};
 pub use self::ports::{AgentRegistry, AuditLog, Budget, Guard, PolicyDecisionPoint, PolicyRequest};
 
 use std::collections::hash_map::Entry;
@@ -486,6 +486,9 @@ impl KernelBuilder {
             Some(policy) => policy,
             None => pdp::policy_from_config(&config).await,
         };
+        // A configured memory limit holds whatever decides the rest.
+        let policy =
+            pdp::MemoryLimits::wrap(config.security.tool_memory_limit_bytes.clone(), policy);
         // A blocked tool is denied whatever decides the rest (ADR 0017).
         let policy = pdp::Blocklist::wrap(config.security.blocked_tools.clone(), policy);
         info!(policy = policy.name(), "Policy decision point ready");
@@ -1015,8 +1018,8 @@ impl Kernel {
         if let Some(limit) = decision.memory_limit_bytes() {
             if self.runs_in_process(&request.tool_name).await {
                 let reason = format!(
-                    "the policy sets a memory limit of {limit} bytes on {}, which runs in \
-                     the kernel's process, where a per-call memory limit can't hold; only \
+                    "the policy or configuration sets a memory limit of {limit} bytes on {}, \
+                     which runs in the kernel's process, where a per-call memory limit can't hold; only \
                      WASM skills take one, so nothing ran",
                     request.tool_name
                 );
