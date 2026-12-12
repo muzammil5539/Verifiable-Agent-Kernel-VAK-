@@ -1,0 +1,56 @@
+[package]
+name = "vak-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vak = { path = "..", features = ["integrations"] }
+serde_json = "1.0"
+ed25519-dalek = "3"
+serde-saphyr = "3"
+tempfile = "3.10"
+tokio = { version = "1.35", features = ["rt", "macros"] }
+
+# Kept out of the main workspace: cargo-fuzz builds it with nightly flags.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "merkle_proofs"
+path = "fuzz_targets/merkle_proofs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "receipt"
+path = "fuzz_targets/receipt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audit_log_file"
+path = "fuzz_targets/audit_log_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_message"
+path = "fuzz_targets/mcp_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "yaml_config"
+path = "fuzz_targets/yaml_config.rs"
+test = false
+doc = false
+bench = false
