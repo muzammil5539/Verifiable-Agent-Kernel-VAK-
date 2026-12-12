@@ -127,7 +127,9 @@ class MemoryConfig:
         episodic: Episodic (warm) memory configuration.
         semantic: Semantic (cold) memory configuration.
         enable_time_travel: Whether to support state snapshots and rollbacks.
-        enable_secret_scrubbing: Whether to automatically redact sensitive data.
+        enable_secret_scrubbing: Not applied. Nothing scrubs memory yet; the
+            Rust ``SecretScrubber`` is behind the ``secret-scrubbing`` feature
+            and you call it yourself.
         content_addressable: Whether to use content-addressable storage for blobs.
 
     Example::
@@ -136,14 +138,13 @@ class MemoryConfig:
 
         config = MemoryConfig(
             enable_time_travel=True,
-            enable_secret_scrubbing=True,
         )
     """
     working: WorkingMemoryConfig = field(default_factory=WorkingMemoryConfig)
     episodic: EpisodicMemoryConfig = field(default_factory=EpisodicMemoryConfig)
     semantic: SemanticMemoryConfig = field(default_factory=SemanticMemoryConfig)
     enable_time_travel: bool = False
-    enable_secret_scrubbing: bool = True
+    enable_secret_scrubbing: bool = False
     content_addressable: bool = False
 
 
