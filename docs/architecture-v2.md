@@ -1,7 +1,7 @@
 # VAK v2: a research-grounded architecture for the agent kernel library
 
 Status: proposed (October 2026), revised as v2.1. Supersedes the "Technical Architecture"
-section of `docs/blue-ocean-opportunity.md` where they conflict. The decision records are
+section of `docs/archive/blue-ocean-opportunity.md` where they conflict. The decision records are
 `docs/adr/0002-reference-monitor-core-with-ports-and-transparency-log.md` and, for the
 admit, budget and outcome stages, `docs/adr/0003-admit-budget-record-outcome-pipeline-stages.md`.
 

@@ -1,3 +1,7 @@
+> **Archived.** This is a planning document from early 2026, kept for history. It
+> describes goals and estimates, not what VAK does today. For the current state see
+> [Status and roadmap](../status.md).
+
 Winner: Exo‑Cortex (Verifiable Agent Kernel).  Our analysis shows that Exo‑Cortex’s agent kernel stands out as the most promising MVP.  Unlike the other ideas, it fills a novel niche (an OS‑style enforcement layer for agents) with strong market demand for AI safety.  It is technically feasible (recent prototypes like Agent Control Plane and a “sovereign kernel” proof-of-concept exist), aligns directly with AGI safety needs (enforcing hard constraints), and offers clear business value (enterprise-grade agent governance).
 
 MVP plan: We will build an open‑source Agent Kernel that intercepts agent actions, enforces policy rules (ABAC), and audit-logs behavior.  Version 1.0 will include async multi-agent support, a policy engine, and shadow‑mode “flight recorder” (c.f. [21]) for safe evaluation.  The architecture will be modular (e.g. Python/Node microservices, document store for policies/logs), starting as a community‐driven OSS project and later adding enterprise features (dashboards, analytics, compliance).

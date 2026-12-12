@@ -1,3 +1,7 @@
+> **Archived.** This is a planning document from early 2026, kept for history. It
+> describes goals and estimates, not what VAK does today. For the current state see
+> [Status and roadmap](../status.md).
+
 # **Verifiable Agent Kernel (VAK): Comprehensive Architectural Audit and Strategic Roadmap**
 
 > **Project Status (February 10, 2026):** Beta — ~75% Complete
