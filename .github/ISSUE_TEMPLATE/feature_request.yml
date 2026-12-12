@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        ROADMAP.md lists what's planned, and TODO.md has the details. If your idea is already there, a comment on why you need it helps us order the work.
+        The [status and roadmap page](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/docs/status.md) lists what's planned, and TODO.md has the details. If your idea is already there, a comment on why you need it helps us order the work.
   - type: textarea
     id: problem
     attributes:
