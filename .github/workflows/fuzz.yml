@@ -1,0 +1,84 @@
+name: Fuzz
+
+# Coverage-guided fuzzing of the code that reads untrusted input: Merkle
+# proofs, receipts, audit log files, MCP messages and YAML config. Runs every
+# night on GitHub's machines and on demand. The randomized tests in
+# tests/untrusted_input.rs and tests/mcp_untrusted_input.rs run on every push.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds to fuzz each target"
+        default: "600"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: Fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [merkle_proofs, receipt, audit_log_file, mcp_message, yaml_config]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly Rust
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-fuzz
+            ~/.cargo/registry
+            ~/.cargo/git
+            fuzz/target
+          key: fuzz-cargo-${{ hashFiles('fuzz/Cargo.lock') }}
+
+      - name: Install cargo-fuzz
+        run: command -v cargo-fuzz || cargo install cargo-fuzz --locked
+
+      # The corpus carries over between nights, so each run starts where the
+      # last one stopped.
+      - name: Restore the corpus
+        uses: actions/cache/restore@v4
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Seed the YAML corpus with the shipped config and policies
+        if: matrix.target == 'yaml_config'
+        run: |
+          mkdir -p fuzz/corpus/yaml_config
+          cp config/*.yaml policies/*.yaml fuzz/corpus/yaml_config/ 2>/dev/null || true
+
+      - name: Fuzz
+        working-directory: fuzz
+        run: >
+          cargo fuzz run ${{ matrix.target }} --
+          -max_total_time=${{ github.event.inputs.seconds || '600' }}
+          -rss_limit_mb=4096
+
+      - name: Save the corpus
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+
+      - name: Upload the crashing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
