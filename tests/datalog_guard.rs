@@ -401,3 +401,56 @@ async fn a_permit_makes_an_uncovered_tool_checked() {
     assert!(refused_by_guard(&result).contains("no target"));
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn a_secret_read_in_one_call_cant_be_sent_out_in_the_next() {
+    let (ops, other) = (AgentId::new(), AgentId::new());
+    let mut engine = SafetyEngine::new();
+    for agent in [ops, other] {
+        engine.add_fact(Fact::agent_capability(agent.to_string(), "network"));
+    }
+    engine.add_fact(Fact::agent_capability(
+        ops.to_string(),
+        vak::reasoner::datalog::READ_SENSITIVE,
+    ));
+    engine.add_fact(Fact::InternalEndpoint("https://vault.internal".into()));
+    let guard = DatalogGuard::new(engine)
+        .unwrap()
+        .with_tool("fs.read", "read_file", "path");
+    let runs = Arc::new(AtomicUsize::new(0));
+    let kernel = kernel(&runs, guard, |_| {}).await;
+    let fetch = |agent, url: &str| {
+        let kernel = &kernel;
+        let args = serde_json::json!({ "url": url });
+        async move { call(kernel, agent, "http_request", args).await }
+    };
+
+    // Before the read, outbound calls run.
+    ran(fetch(ops, "https://example.org/").await);
+    // Reading a secret needs the capability.
+    let result = call(
+        &kernel,
+        other,
+        "fs.read",
+        serde_json::json!({"path": "/srv/app/.env"}),
+    )
+    .await;
+    assert!(refused_by_guard(&result).contains("RULE_003_SENSITIVE_ACCESS"));
+    ran(call(
+        &kernel,
+        ops,
+        "fs.read",
+        serde_json::json!({"path": "/srv/app/.env"}),
+    )
+    .await);
+
+    // After it, an outbound call is refused, in this session or a new one,
+    // unless the endpoint is internal. Other agents are unaffected.
+    let result = fetch(ops, "https://example.org/").await;
+    assert!(refused_by_guard(&result).contains("RULE_010_SECRET_EGRESS"));
+    let result = fetch(ops, "https://paste.example.net/upload").await;
+    assert!(refused_by_guard(&result).contains("RULE_010_SECRET_EGRESS"));
+    ran(fetch(ops, "https://vault.internal/v1/kv").await);
+    ran(fetch(other, "https://example.org/").await);
+    assert_eq!(runs.load(Ordering::SeqCst), 4);
+}

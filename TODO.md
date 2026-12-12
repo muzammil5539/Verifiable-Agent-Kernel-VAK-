@@ -168,7 +168,7 @@ request path. In order of leverage:
          `policy.prompt_injection` turns it on for `Kernel::new` and
          config-file users (ADR 0021).
       3. [x] **Datalog on Ascent (V3)**, as an Enforced guard (ADR 0020):
-         `DatalogGuard`. The nine built-in rules are an Ascent program
+         `DatalogGuard`. The built-in rules (ten since ADR 0023) are an Ascent program
          (recursion, stratified negation, a `max` aggregate). Endpoints match
          by host and path, and restricted tools by leading words. It denies a
          call whose target it can't read. `policy.datalog` turns it on
@@ -180,7 +180,11 @@ request path. In order of leverage:
          every target is permitted, and which breaks no rule, passes, so an
          `enforced` floor can be met by a shipped guard. A permit never
          overrides a rule.
-      5. [ ] **Rules over a plan's actions** (read a secret, then call out).
+      5. [x] **Rules over a plan's actions** (ADR 0023). `verify_plan` runs the
+         program once over every step, and rule 10 refuses a network call
+         after a step, or an earlier call through the guard, read a
+         sensitive file, unless the endpoint is internal. Rule 3 honours a
+         `read_sensitive` capability.
 
       The constitution and prompt-injection guards never pass, and the
       Datalog guard passes only what a permit covers. The Python

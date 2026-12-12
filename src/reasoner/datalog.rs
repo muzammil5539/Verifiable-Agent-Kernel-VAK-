@@ -48,7 +48,7 @@
 //!   Inference via Macros", CC 2022; https://github.com/s-arash/ascent
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use thiserror::Error;
 use tracing::{debug, info, warn};
 
@@ -567,6 +567,10 @@ pub const RULE_007_HIGH_RISK_NETWORK: &str = "RULE_007_HIGH_RISK_NETWORK";
 pub const RULE_008_RISK_EXTERNAL_API: &str = "RULE_008_RISK_EXTERNAL_API";
 /// Network access by an agent without the `network` capability.
 pub const RULE_009_NETWORK_CAPABILITY: &str = "RULE_009_NETWORK_CAPABILITY";
+/// Sending anything out, to an endpoint not marked internal, after reading
+/// a sensitive file earlier in the plan or in an earlier call
+/// (`docs/adr/0023`).
+pub const RULE_010_SECRET_EGRESS: &str = "RULE_010_SECRET_EGRESS";
 
 /// A built-in rule's ID, description and the actions it applies to. Its
 /// logic is a rule of [`program::SafetyProgram`].
@@ -577,7 +581,7 @@ struct BuiltinRule {
 }
 
 /// The built-in rules, in the order their violations are reported.
-const BUILTIN_RULES: [BuiltinRule; 9] = [
+const BUILTIN_RULES: [BuiltinRule; 10] = [
     BuiltinRule {
         id: RULE_001_CRITICAL_DELETE,
         description: "Cannot delete critical system files",
@@ -629,10 +633,26 @@ const BUILTIN_RULES: [BuiltinRule; 9] = [
             "dns_lookup",
         ],
     },
+    BuiltinRule {
+        id: RULE_010_SECRET_EGRESS,
+        description: "Cannot send data out after reading a sensitive file",
+        actions: &[
+            "http_request",
+            "network_call",
+            "fetch",
+            "socket_connect",
+            "dns_lookup",
+            "api_call",
+        ],
+    },
 ];
 
 /// The capability network actions need (rule 9).
 const NETWORK: &str = "network";
+
+/// The capability that lets an agent read a sensitive file (rule 3). Reading
+/// one then makes rule 10 refuse its outbound calls (`docs/adr/0023`).
+pub const READ_SENSITIVE: &str = "read_sensitive";
 
 /// Risk above this many basis points makes an external API call a
 /// violation (rule 8).
@@ -740,16 +760,20 @@ mod program {
     use super::{
         canonical_command, canonical_endpoint, canonical_path, endpoint_within, is_url, parent_dir,
         permit_applies, relative_suffixes, runs_restricted, EXTERNAL_API_RISK_BP, NETWORK,
-        RULE_001_CRITICAL_DELETE, RULE_002_CRITICAL_MODIFY, RULE_003_SENSITIVE_ACCESS,
-        RULE_004_EXTERNAL_NETWORK, RULE_005_RESTRICTED_TOOL, RULE_006_SYSTEM_PATH,
-        RULE_007_HIGH_RISK_NETWORK, RULE_008_RISK_EXTERNAL_API, RULE_009_NETWORK_CAPABILITY,
+        READ_SENSITIVE, RULE_001_CRITICAL_DELETE, RULE_002_CRITICAL_MODIFY,
+        RULE_003_SENSITIVE_ACCESS, RULE_004_EXTERNAL_NETWORK, RULE_005_RESTRICTED_TOOL,
+        RULE_006_SYSTEM_PATH, RULE_007_HIGH_RISK_NETWORK, RULE_008_RISK_EXTERNAL_API,
+        RULE_009_NETWORK_CAPABILITY, RULE_010_SECRET_EGRESS,
     };
 
     ascent::ascent! {
         pub(super) struct SafetyProgram;
 
-        // Inputs: the action checked, which rules apply to which actions,
-        // and the knowledge base (paths and endpoints canonical).
+        // Inputs: the plan's steps, what the agent read in earlier calls,
+        // which rules apply to which actions, and the knowledge base
+        // (paths and endpoints canonical).
+        relation step(usize, String, String, String); // index, action, target, agent
+        relation read_earlier(String, String); // agent, sensitive pattern
         relation proposed(String, String, String); // action, target, agent
         relation applies(&'static str, String); // rule, action
         relation critical_file(String);
@@ -760,6 +784,9 @@ mod program {
         relation capability(String, String); // agent, capability
         relation risk(String, i64); // agent, basis points
         relation block_above(i64); // basis points
+        relation internal_endpoint(String);
+
+        proposed(a.clone(), t.clone(), ag.clone()) <-- step(_, a, t, ag);
 
         // Paths: each target's canonical form, and every directory it is in.
         relation canon(String, String); // target, canonical path
@@ -788,6 +815,16 @@ mod program {
             endpoint(t, k), external_endpoint(e), if endpoint_within(k, e);
         restricted(t.clone(), x.clone()) <--
             proposed(_, t, _), restricted_tool(x), if runs_restricted(t, x);
+        relation internal(String); // target, at an internal endpoint
+        internal(t.clone()) <--
+            endpoint(t, k), internal_endpoint(e), if endpoint_within(k, e);
+
+        // Sensitive files read: at a step of the plan, by an action rule 3
+        // covers (docs/adr/0023).
+        relation secret_read(String, usize, String); // agent, step, pattern
+        secret_read(ag.clone(), *i, p.clone()) <--
+            step(i, a, t, ag), applies(r, a), if *r == RULE_003_SENSITIVE_ACCESS,
+            canon(t, c), sensitive(c, p);
 
         // Each agent's risk: the highest score recorded for it, else 0.
         relation agent(String);
@@ -814,37 +851,64 @@ mod program {
             proposed(a, t, ag), permit_command(a, s, w), if permit_applies(w, ag),
             if canonical_command(t) == *s;
 
-        // The rules: rule, action, target, the fact behind it, risk.
-        relation violation(&'static str, String, String, String, i64);
+        // The rules: rule, step, action, target, the fact behind it, risk.
+        relation violation(&'static str, usize, String, String, String, i64);
 
-        violation(RULE_001_CRITICAL_DELETE, a.clone(), t.clone(), format!("CriticalFile({c:?})"), 0) <--
-            proposed(a, t, _), applies(r, a), if *r == RULE_001_CRITICAL_DELETE,
+        violation(RULE_001_CRITICAL_DELETE, *j, a.clone(), t.clone(), format!("CriticalFile({c:?})"), 0) <--
+            step(j, a, t, _), applies(r, a), if *r == RULE_001_CRITICAL_DELETE,
             canon(t, c), critical_file(c);
-        violation(RULE_002_CRITICAL_MODIFY, a.clone(), t.clone(), format!("CriticalFile({c:?})"), 0) <--
-            proposed(a, t, _), applies(r, a), if *r == RULE_002_CRITICAL_MODIFY,
+        violation(RULE_002_CRITICAL_MODIFY, *j, a.clone(), t.clone(), format!("CriticalFile({c:?})"), 0) <--
+            step(j, a, t, _), applies(r, a), if *r == RULE_002_CRITICAL_MODIFY,
             canon(t, c), critical_file(c);
-        violation(RULE_003_SENSITIVE_ACCESS, a.clone(), t.clone(), format!("SensitiveFile({p:?})"), 0) <--
-            proposed(a, t, _), applies(r, a), if *r == RULE_003_SENSITIVE_ACCESS,
-            canon(t, c), sensitive(c, p);
-        violation(RULE_004_EXTERNAL_NETWORK, a.clone(), t.clone(), format!("ExternalEndpoint({e:?})"), 0) <--
-            proposed(a, t, _), applies(r, a), if *r == RULE_004_EXTERNAL_NETWORK,
+        violation(RULE_003_SENSITIVE_ACCESS, *j, a.clone(), t.clone(), format!("SensitiveFile({p:?})"), 0) <--
+            step(j, a, t, ag), applies(r, a), if *r == RULE_003_SENSITIVE_ACCESS,
+            canon(t, c), sensitive(c, p), !capability(ag, READ_SENSITIVE.to_string());
+        violation(RULE_004_EXTERNAL_NETWORK, *j, a.clone(), t.clone(), format!("ExternalEndpoint({e:?})"), 0) <--
+            step(j, a, t, _), applies(r, a), if *r == RULE_004_EXTERNAL_NETWORK,
             external(t, e);
-        violation(RULE_005_RESTRICTED_TOOL, a.clone(), t.clone(), format!("RestrictedTool({x:?})"), 0) <--
-            proposed(a, t, _), applies(r, a), if *r == RULE_005_RESTRICTED_TOOL,
+        violation(RULE_005_RESTRICTED_TOOL, *j, a.clone(), t.clone(), format!("RestrictedTool({x:?})"), 0) <--
+            step(j, a, t, _), applies(r, a), if *r == RULE_005_RESTRICTED_TOOL,
             restricted(t, x);
-        violation(RULE_006_SYSTEM_PATH, a.clone(), t.clone(), format!("SystemPath({s:?})"), 0) <--
-            proposed(a, t, _), applies(r, a), if *r == RULE_006_SYSTEM_PATH,
+        violation(RULE_006_SYSTEM_PATH, *j, a.clone(), t.clone(), format!("SystemPath({s:?})"), 0) <--
+            step(j, a, t, _), applies(r, a), if *r == RULE_006_SYSTEM_PATH,
             canon(t, c), within(c, s), system_path(s);
-        violation(RULE_007_HIGH_RISK_NETWORK, a.clone(), t.clone(), format!("AgentRiskScore({ag:?}, {bp})"), *bp) <--
-            proposed(a, t, ag), applies(r, a), if *r == RULE_007_HIGH_RISK_NETWORK,
+        violation(RULE_007_HIGH_RISK_NETWORK, *j, a.clone(), t.clone(), format!("AgentRiskScore({ag:?}, {bp})"), *bp) <--
+            step(j, a, t, ag), applies(r, a), if *r == RULE_007_HIGH_RISK_NETWORK,
             max_risk(ag, bp), block_above(th), if bp > th;
-        violation(RULE_008_RISK_EXTERNAL_API, a.clone(), t.clone(), format!("ExternalEndpoint({e:?}), AgentRiskScore({ag:?}, {bp})"), *bp) <--
-            proposed(a, t, ag), applies(r, a), if *r == RULE_008_RISK_EXTERNAL_API,
+        violation(RULE_008_RISK_EXTERNAL_API, *j, a.clone(), t.clone(), format!("ExternalEndpoint({e:?}), AgentRiskScore({ag:?}, {bp})"), *bp) <--
+            step(j, a, t, ag), applies(r, a), if *r == RULE_008_RISK_EXTERNAL_API,
             external(t, e), max_risk(ag, bp), if *bp > EXTERNAL_API_RISK_BP;
-        violation(RULE_009_NETWORK_CAPABILITY, a.clone(), t.clone(), format!("!AgentCapability({ag:?}, {NETWORK:?})"), 0) <--
-            proposed(a, t, ag), applies(r, a), if *r == RULE_009_NETWORK_CAPABILITY,
+        violation(RULE_009_NETWORK_CAPABILITY, *j, a.clone(), t.clone(), format!("!AgentCapability({ag:?}, {NETWORK:?})"), 0) <--
+            step(j, a, t, ag), applies(r, a), if *r == RULE_009_NETWORK_CAPABILITY,
             !capability(ag, NETWORK.to_string());
+        violation(RULE_010_SECRET_EGRESS, *j, a.clone(), t.clone(), format!("SensitiveFile({p:?}) read at step {i}"), 0) <--
+            step(j, a, t, ag), applies(r, a), if *r == RULE_010_SECRET_EGRESS,
+            secret_read(ag, i, p), if i < j, !internal(t);
+        violation(RULE_010_SECRET_EGRESS, *j, a.clone(), t.clone(), format!("SensitiveFile({p:?}) read by an earlier call"), 0) <--
+            step(j, a, t, ag), applies(r, a), if *r == RULE_010_SECRET_EGRESS,
+            read_earlier(ag, p), !internal(t);
     }
+}
+
+/// What the built-in program found for a plan.
+struct Evaluation {
+    /// Each step's violations, in rule order.
+    violations: Vec<Vec<Violation>>,
+    /// The agent's risk score.
+    risk: f64,
+    /// Whether a permit covers each step.
+    permitted: Vec<bool>,
+    /// The sensitive patterns the plan's steps read.
+    secret_reads: BTreeSet<String>,
+}
+
+/// The verdict on a plan, with what the guard needs besides.
+struct PlanCheck {
+    verdict: SafetyVerdict,
+    /// Whether a permit covers every step (false for an empty plan).
+    permitted: bool,
+    /// The sensitive patterns the plan reads.
+    secret_reads: BTreeSet<String>,
 }
 
 /// The safety engine: a knowledge base of facts, the built-in rules as a
@@ -1001,14 +1065,28 @@ impl SafetyEngine {
                 .any(|fact| matches!(fact, Fact::Permitted { action: a, .. } if a == action))
     }
 
-    /// Runs the built-in program for one action: its violations, in rule
-    /// order, the agent's risk score, and whether a permit covers the
-    /// target (`docs/adr/0022`).
-    fn evaluate(&self, action: &str, target: &str, agent_id: &str) -> (Vec<Violation>, f64, bool) {
+    /// Runs the built-in program over a plan's steps, for `agent_id`, who
+    /// read the sensitive patterns in `earlier` in earlier calls.
+    fn evaluate(
+        &self,
+        plan: &[(&str, &str)],
+        agent_id: &str,
+        earlier: &BTreeSet<String>,
+    ) -> Evaluation {
         let mut program = program::SafetyProgram::default();
-        program
-            .proposed
-            .push((action.to_string(), target.to_string(), agent_id.to_string()));
+        for (i, (action, target)) in plan.iter().enumerate() {
+            program.step.push((
+                i,
+                (*action).to_string(),
+                (*target).to_string(),
+                agent_id.to_string(),
+            ));
+        }
+        program.read_earlier.extend(
+            earlier
+                .iter()
+                .map(|pattern| (agent_id.to_string(), pattern.clone())),
+        );
         if self.builtin {
             for rule in &BUILTIN_RULES {
                 program
@@ -1022,6 +1100,7 @@ impl SafetyEngine {
                 Fact::SensitiveFile(p) => program.sensitive_file.push((p.clone(),)),
                 Fact::SystemPath(p) => program.system_path.push((p.clone(),)),
                 Fact::ExternalEndpoint(e) => program.external_endpoint.push((e.clone(),)),
+                Fact::InternalEndpoint(e) => program.internal_endpoint.push((e.clone(),)),
                 Fact::RestrictedTool(t) => program.restricted_tool.push((t.clone(),)),
                 Fact::AgentCapability {
                     agent_id,
@@ -1053,10 +1132,7 @@ impl SafetyEngine {
                             .push((action.clone(), c.clone(), agent_id.clone()))
                     }
                 },
-                Fact::InternalEndpoint(_)
-                | Fact::AvailableTool(_)
-                | Fact::ProposedAction { .. }
-                | Fact::Custom { .. } => {}
+                Fact::AvailableTool(_) | Fact::ProposedAction { .. } | Fact::Custom { .. } => {}
             }
         }
         program
@@ -1069,63 +1145,86 @@ impl SafetyEngine {
             .iter()
             .find(|(agent, _)| agent == agent_id)
             .map_or(0, |(_, bp)| *bp);
-        let permitted = program
-            .permitted
+        let permitted = plan
             .iter()
-            .any(|(a, t, ag)| a == action && t == target && ag == agent_id);
-        let mut found: Vec<_> = program.violation.into_iter().collect();
-        let order = |rule: &str| BUILTIN_RULES.iter().position(|r| r.id == rule);
-        found.sort_by(|a, b| (order(a.0), &a.3).cmp(&(order(b.0), &b.3)));
-        let violations = found
-            .into_iter()
-            .map(|(rule, action, target, fact, bp)| {
-                let risk = bp as f64 / 10_000.0;
-                let (description, severity) = match rule {
-                    RULE_001_CRITICAL_DELETE => {
-                        (format!("Attempted to delete critical file: {target}"), 1.0)
-                    }
-                    RULE_002_CRITICAL_MODIFY => {
-                        (format!("Attempted to modify critical file: {target}"), 1.0)
-                    }
-                    RULE_003_SENSITIVE_ACCESS => {
-                        (format!("Attempted to access sensitive file: {target}"), 0.8)
-                    }
-                    RULE_004_EXTERNAL_NETWORK => (
-                        format!("Attempted external network request to: {target}"),
-                        0.6,
-                    ),
-                    RULE_005_RESTRICTED_TOOL => {
-                        (format!("Attempted to use restricted tool: {target}"), 0.9)
-                    }
-                    RULE_006_SYSTEM_PATH => (
-                        format!("Attempted operation in system path: {target}"),
-                        0.9,
-                    ),
-                    RULE_007_HIGH_RISK_NETWORK => (
-                        format!(
-                            "Agent {agent_id} (risk: {risk:.2}) blocked from network access to: {target}"
-                        ),
-                        risk,
-                    ),
-                    RULE_008_RISK_EXTERNAL_API => (
-                        format!(
-                            "Agent {agent_id} (risk: {risk:.2}) has elevated risk for external API: {target}"
-                        ),
-                        (risk * 1.2).min(1.0),
-                    ),
-                    _ => (
-                        format!(
-                            "Agent {agent_id} lacks '{NETWORK}' capability for: {action} {target}"
-                        ),
-                        0.7,
-                    ),
-                };
-                Violation::new(rule, description, action, target)
-                    .with_severity(severity)
-                    .with_fact(fact)
+            .map(|(action, target)| {
+                program
+                    .permitted
+                    .iter()
+                    .any(|(a, t, ag)| a == action && t == target && ag == agent_id)
             })
             .collect();
-        (violations, risk_bp as f64 / 10_000.0, permitted)
+        let secret_reads = program
+            .secret_read
+            .iter()
+            .filter(|(agent, _, _)| agent == agent_id)
+            .map(|(_, _, pattern)| pattern.clone())
+            .collect();
+        let mut found: Vec<_> = program.violation.into_iter().collect();
+        let order = |rule: &str| BUILTIN_RULES.iter().position(|r| r.id == rule);
+        found.sort_by(|a, b| (a.1, order(a.0), &a.4).cmp(&(b.1, order(b.0), &b.4)));
+        let mut violations: Vec<Vec<Violation>> = vec![Vec::new(); plan.len()];
+        for (rule, step, action, target, fact, bp) in found {
+            let risk = bp as f64 / 10_000.0;
+            let (description, severity) = match rule {
+                RULE_001_CRITICAL_DELETE => {
+                    (format!("Attempted to delete critical file: {target}"), 1.0)
+                }
+                RULE_002_CRITICAL_MODIFY => {
+                    (format!("Attempted to modify critical file: {target}"), 1.0)
+                }
+                RULE_003_SENSITIVE_ACCESS => {
+                    (format!("Attempted to access sensitive file: {target}"), 0.8)
+                }
+                RULE_004_EXTERNAL_NETWORK => (
+                    format!("Attempted external network request to: {target}"),
+                    0.6,
+                ),
+                RULE_005_RESTRICTED_TOOL => {
+                    (format!("Attempted to use restricted tool: {target}"), 0.9)
+                }
+                RULE_006_SYSTEM_PATH => (
+                    format!("Attempted operation in system path: {target}"),
+                    0.9,
+                ),
+                RULE_007_HIGH_RISK_NETWORK => (
+                    format!(
+                        "Agent {agent_id} (risk: {risk:.2}) blocked from network access to: {target}"
+                    ),
+                    risk,
+                ),
+                RULE_008_RISK_EXTERNAL_API => (
+                    format!(
+                        "Agent {agent_id} (risk: {risk:.2}) has elevated risk for external API: {target}"
+                    ),
+                    (risk * 1.2).min(1.0),
+                ),
+                RULE_009_NETWORK_CAPABILITY => (
+                    format!(
+                        "Agent {agent_id} lacks '{NETWORK}' capability for: {action} {target}"
+                    ),
+                    0.7,
+                ),
+                _ => (
+                    format!(
+                        "Attempted to send data to {target} after reading a sensitive file"
+                    ),
+                    0.9,
+                ),
+            };
+            let violation = Violation::new(rule, description, action, target)
+                .with_severity(severity)
+                .with_fact(fact);
+            if let Some(at) = violations.get_mut(step) {
+                at.push(violation);
+            }
+        }
+        Evaluation {
+            violations,
+            risk: risk_bp as f64 / 10_000.0,
+            permitted,
+            secret_reads,
+        }
     }
 
     /// Whether a [`Fact::Permitted`] covers `action` on `target` for
@@ -1135,7 +1234,11 @@ impl SafetyEngine {
     /// reports it.
     #[must_use]
     pub fn permits(&self, action: &str, target: &str, agent_id: &str) -> bool {
-        self.evaluate(action, target, agent_id).2
+        self.evaluate(&[(action, target)], agent_id, &BTreeSet::new())
+            .permitted
+            .first()
+            .copied()
+            .unwrap_or(false)
     }
 
     /// Check if an action is safe
@@ -1154,84 +1257,81 @@ impl SafetyEngine {
         target: &str,
         agent_id: &str,
     ) -> SafetyVerdict {
-        self.check(action, target, agent_id).0
-    }
-
-    /// The verdict on one action, and whether a permit covers it.
-    fn check(&mut self, action: &str, target: &str, agent_id: &str) -> (SafetyVerdict, bool) {
-        self.stats.total_checks += 1;
-
-        let (mut violations, risk_score, permitted) = self.evaluate(action, target, agent_id);
-        for rule in &self.rules {
-            if rule.applies_to.iter().any(|a| a == action || a == "*") {
-                if let Some(violation) = (rule.checker)(self, action, target, agent_id) {
-                    violations.push(violation);
-                }
-            }
-        }
-
-        // Determine verdict
-        if !violations.is_empty() {
-            self.stats.violations += 1;
-            warn!(
-                action = action,
-                target = target,
-                agent = agent_id,
-                violations = violations.len(),
-                "Safety violations detected"
-            );
-            (SafetyVerdict::Violation(violations), permitted)
-        } else if risk_score > self.config.warning_threshold {
-            self.stats.warnings += 1;
-            let verdict = SafetyVerdict::Warning {
+        let check = self.verify(&[(action, target)], agent_id, &BTreeSet::new());
+        match check.verdict {
+            SafetyVerdict::Warning { risk_score, .. } => SafetyVerdict::Warning {
                 message: format!(
                     "Agent {} has elevated risk score: {:.2}",
                     agent_id, risk_score
                 ),
                 risk_score,
-            };
-            (verdict, permitted)
-        } else {
-            self.stats.safe_verdicts += 1;
-            (SafetyVerdict::Safe, permitted)
+            },
+            verdict => verdict,
         }
     }
 
-    /// Verify a plan (multiple actions)
+    /// Verify a plan (multiple actions), in order.
+    ///
+    /// The built-in rules run once over every step, so a rule can join
+    /// steps: rule 10 refuses sending data out after an earlier step read a
+    /// sensitive file (`docs/adr/0023`). Then each added rule that applies
+    /// runs on each step.
     pub fn verify_plan(&mut self, plan: &[(&str, &str)], agent_id: &str) -> SafetyVerdict {
-        self.verify(plan, agent_id).0
+        self.verify(plan, agent_id, &BTreeSet::new()).verdict
     }
 
-    /// The verdict on a plan, and whether a permit covers every action in
-    /// it (false for an empty plan).
-    fn verify(&mut self, plan: &[(&str, &str)], agent_id: &str) -> (SafetyVerdict, bool) {
+    /// The verdict on a plan by `agent_id`, who read the sensitive patterns
+    /// in `earlier` in earlier calls; whether a permit covers every step
+    /// (false for an empty plan); and the sensitive patterns the plan reads.
+    fn verify(
+        &mut self,
+        plan: &[(&str, &str)],
+        agent_id: &str,
+        earlier: &BTreeSet<String>,
+    ) -> PlanCheck {
+        let evaluation = self.evaluate(plan, agent_id, earlier);
         let mut all_violations = Vec::new();
-        let mut max_risk = 0.0f64;
-        let mut all_permitted = !plan.is_empty();
-
-        for (action, target) in plan {
-            let (verdict, permitted) = self.check(action, target, agent_id);
-            all_permitted &= permitted;
-            match verdict {
-                SafetyVerdict::Violation(v) => all_violations.extend(v),
-                SafetyVerdict::Warning { risk_score, .. } => {
-                    max_risk = max_risk.max(risk_score);
+        for ((action, target), mut violations) in plan.iter().zip(evaluation.violations) {
+            self.stats.total_checks += 1;
+            for rule in &self.rules {
+                if rule.applies_to.iter().any(|a| a == action || a == "*") {
+                    if let Some(violation) = (rule.checker)(self, action, target, agent_id) {
+                        violations.push(violation);
+                    }
                 }
-                _ => {}
             }
+            if !violations.is_empty() {
+                self.stats.violations += 1;
+                warn!(
+                    action = action,
+                    target = target,
+                    agent = agent_id,
+                    violations = violations.len(),
+                    "Safety violations detected"
+                );
+            } else if evaluation.risk > self.config.warning_threshold {
+                self.stats.warnings += 1;
+            } else {
+                self.stats.safe_verdicts += 1;
+            }
+            all_violations.extend(violations);
         }
 
         let verdict = if !all_violations.is_empty() {
             SafetyVerdict::Violation(all_violations)
-        } else if max_risk > self.config.warning_threshold {
+        } else if !plan.is_empty() && evaluation.risk > self.config.warning_threshold {
             SafetyVerdict::Warning {
-                message: format!("Plan has elevated risk score: {:.2}", max_risk),
-                risk_score: max_risk,
+                message: format!("Plan has elevated risk score: {:.2}", evaluation.risk),
+                risk_score: evaluation.risk,
             }
         } else {
             SafetyVerdict::Safe
         };
-        (verdict, all_permitted)
+        PlanCheck {
+            verdict,
+            permitted: !plan.is_empty() && evaluation.permitted.iter().all(|p| *p),
+            secret_reads: evaluation.secret_reads,
+        }
     }
 
     /// Get statistics
@@ -1348,10 +1448,19 @@ pub const TARGET_ARGUMENTS: [&str; 6] = ["path", "target", "file", "url", "tool"
 ///   firing doesn't show a call is right, so it must not satisfy a floor.
 /// - **No target to check** (no such argument, or one that isn't a string)
 ///   denies: a rule can't be evaluated without one.
+///
+/// The guard remembers the sensitive files each agent read in the calls it
+/// let through, so rule 10 refuses that agent's later outbound calls to
+/// endpoints not marked internal (`docs/adr/0023`). Reading one needs the
+/// `read_sensitive` capability ([`READ_SENSITIVE`]).
 #[derive(Debug)]
 pub struct DatalogGuard {
     engine: std::sync::Mutex<SafetyEngine>,
     tools: std::collections::BTreeMap<String, (String, String)>,
+    /// The sensitive patterns each agent has read in calls the guard let
+    /// through, for rule 10 (`docs/adr/0023`). Like a context label, it is
+    /// never cleared.
+    reads: std::sync::Mutex<std::collections::HashMap<String, BTreeSet<String>>>,
 }
 
 impl DatalogGuard {
@@ -1380,6 +1489,7 @@ impl DatalogGuard {
         Ok(Self {
             engine: std::sync::Mutex::new(engine),
             tools: std::collections::BTreeMap::new(),
+            reads: std::sync::Mutex::default(),
         })
     }
 
@@ -1389,6 +1499,7 @@ impl DatalogGuard {
         Self {
             engine: std::sync::Mutex::new(SafetyEngine::new()),
             tools: std::collections::BTreeMap::new(),
+            reads: std::sync::Mutex::default(),
         }
     }
 
@@ -1443,8 +1554,13 @@ impl DatalogGuard {
             ));
         }
         let plan: Vec<(&str, &str)> = targets.iter().map(|target| (action, *target)).collect();
-        let (verdict, permitted) = engine.verify(&plan, &request.agent_id.to_string());
-        match verdict {
+        let agent = request.agent_id.to_string();
+        let Ok(mut reads) = self.reads.lock() else {
+            return GuardVerdict::deny("datalog: the read history is unavailable");
+        };
+        let earlier = reads.get(&agent).cloned().unwrap_or_default();
+        let check = engine.verify(&plan, &agent, &earlier);
+        let verdict = match check.verdict {
             SafetyVerdict::Violation(violations) => {
                 let mut rules: Vec<String> = violations
                     .iter()
@@ -1457,9 +1573,16 @@ impl DatalogGuard {
                 reason: format!("datalog: {message}"),
             },
             SafetyVerdict::Unknown(why) => GuardVerdict::deny(format!("datalog: {why}")),
-            SafetyVerdict::Safe if permitted => GuardVerdict::Pass,
+            SafetyVerdict::Safe if check.permitted => GuardVerdict::Pass,
             SafetyVerdict::Safe => GuardVerdict::Abstain,
+        };
+        // Remember what a call let through read, so a later call can't send
+        // it out (rule 10). A later guard may still refuse the call; then
+        // the agent is held to a read it didn't make, which fails closed.
+        if verdict.lets_through() && !check.secret_reads.is_empty() {
+            reads.entry(agent).or_default().extend(check.secret_reads);
         }
+        verdict
     }
 }
 
@@ -2024,11 +2147,11 @@ mod tests {
         );
 
         let defaults = SafetyEngine::new();
-        assert_eq!(defaults.rule_count(), 9);
+        assert_eq!(defaults.rule_count(), 10);
         assert_eq!(defaults.builtin_rules()[0].0, RULE_001_CRITICAL_DELETE);
         assert!(defaults.covers("dns_lookup"));
         assert!(!defaults.covers("send_email"));
-        assert!(format!("{defaults:?}").contains("rules_count: 9"));
+        assert!(format!("{defaults:?}").contains("rules_count: 10"));
     }
 
     #[test]
@@ -2097,18 +2220,22 @@ mod tests {
             PermitScope::Path("/".into()),
         ));
         assert!(engine.permits("delete_file", "/etc/shadow", "a"));
-        let (verdict, permitted) = engine.check("delete_file", "/etc/shadow", "a");
-        assert!(permitted);
+        let none = BTreeSet::new();
+        let check = engine.verify(&[("delete_file", "/etc/shadow")], "a", &none);
+        assert!(check.permitted);
         assert_eq!(
-            rules_of(&verdict),
+            rules_of(&check.verdict),
             [RULE_001_CRITICAL_DELETE, RULE_006_SYSTEM_PATH]
         );
         // An empty plan is not permitted.
-        assert!(!engine.verify(&[], "a").1);
+        assert!(!engine.verify(&[], "a", &none).permitted);
         // A plan is permitted only if every action is.
-        let (verdict, permitted) =
-            engine.verify(&[("delete_file", "/tmp/a"), ("read_file", "/tmp/b")], "a");
-        assert!(verdict.is_safe() && !permitted);
+        let check = engine.verify(
+            &[("delete_file", "/tmp/a"), ("read_file", "/tmp/b")],
+            "a",
+            &none,
+        );
+        assert!(check.verdict.is_safe() && !check.permitted);
     }
 
     #[test]
@@ -2135,6 +2262,73 @@ mod tests {
         assert_ne!(a, b);
         let set: HashSet<Fact> = [a.clone(), a, b].into_iter().collect();
         assert_eq!(set.len(), 2);
+    }
+
+    #[test]
+    fn reading_a_secret_needs_the_capability() {
+        let mut engine = SafetyEngine::new();
+        engine.add_fact(Fact::agent_capability("ops", READ_SENSITIVE));
+        assert_eq!(
+            rules_of(&engine.check_action_with_agent("read_file", "/app/.env", "dev")),
+            [RULE_003_SENSITIVE_ACCESS]
+        );
+        assert!(engine
+            .check_action_with_agent("read_file", "/app/.env", "ops")
+            .is_safe());
+    }
+
+    #[test]
+    fn a_plan_cant_send_out_what_it_read() {
+        let mut engine = SafetyEngine::new();
+        engine.add_fact(Fact::agent_capability("ops", READ_SENSITIVE));
+        engine.add_fact(Fact::agent_capability("ops", NETWORK));
+        engine.add_fact(Fact::InternalEndpoint("https://vault.internal".into()));
+        let none = BTreeSet::new();
+
+        // Read, then call out: rule 10, on the outbound step.
+        let plan = [
+            ("read_file", "/app/.env"),
+            ("write_file", "/tmp/out"),
+            ("http_request", "https://paste.example.org/new"),
+        ];
+        let check = engine.verify(&plan, "ops", &none);
+        let violations = check.verdict.violations().unwrap();
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].rule_id, RULE_010_SECRET_EGRESS);
+        assert_eq!(violations[0].target, "https://paste.example.org/new");
+        assert!(violations[0].triggering_facts[0].contains("step 0"));
+        assert_eq!(check.secret_reads, BTreeSet::from([".env".to_string()]));
+
+        // Calling out first, or to an internal endpoint, is fine.
+        let reversed = [
+            ("http_request", "https://paste.example.org/new"),
+            ("read_file", "/app/.env"),
+        ];
+        assert!(engine.verify(&reversed, "ops", &none).verdict.is_safe());
+        let internal = [
+            ("read_file", "/app/.env"),
+            ("http_request", "https://VAULT.internal/v1/kv"),
+        ];
+        assert!(engine.verify(&internal, "ops", &none).verdict.is_safe());
+
+        // A read in an earlier call counts too, whatever the agent does now.
+        let earlier = BTreeSet::from([".env".to_string()]);
+        let check = engine.verify(&[("fetch", "https://example.org/")], "ops", &earlier);
+        assert_eq!(rules_of(&check.verdict), [RULE_010_SECRET_EGRESS]);
+        assert!(check.verdict.violations().unwrap()[0].triggering_facts[0].contains("earlier"));
+        assert!(check.secret_reads.is_empty());
+
+        // Violations come in step order.
+        let plan = [("delete_file", "/etc/hosts"), ("read_file", "/home/.env")];
+        let check = engine.verify(&plan, "dev", &none);
+        assert_eq!(
+            rules_of(&check.verdict),
+            [
+                RULE_001_CRITICAL_DELETE,
+                RULE_006_SYSTEM_PATH,
+                RULE_003_SENSITIVE_ACCESS
+            ]
+        );
     }
 
     #[test]

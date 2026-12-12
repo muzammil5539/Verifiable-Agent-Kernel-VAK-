@@ -1247,7 +1247,7 @@ let score = prm.score_step(&step, &context).await?;
 
 ### SafetyEngine
 
-Datalog safety rules. The nine built-in rules are an Ascent program,
+Datalog safety rules. The ten built-in rules are an Ascent program,
 evaluated to a fixpoint for each check (docs/adr/0020). Paths, endpoints and
 commands are compared in canonical form.
 

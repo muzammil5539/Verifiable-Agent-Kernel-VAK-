@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Examples for LangGraph, the OpenAI Agents SDK and the Claude Agent SDK in `examples/integrations/`, and a docs page, [Agent frameworks](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/blob/main/docs/integrations.md). Each runs without an API key.
 
 - Datalog permits (ADR 0022): `Fact::Permitted`, made with `Fact::permitted` or `Fact::permitted_for`, lets an action reach a path, an endpoint or an exact command (`PermitScope`), for every agent or one. `DatalogGuard` passes a call whose every target is permitted and which breaks no rule, so it can meet a `policy.min_assurance` floor of `enforced`. A permit never overrides a rule. `SafetyEngine::permits` answers the question alone.
+- Datalog rule 10, `RULE_010_SECRET_EGRESS` (ADR 0023): a network action by an agent that read a sensitive file, earlier in the plan or in an earlier call through `DatalogGuard`, is refused unless its target is within an `InternalEndpoint`. `verify_plan` now runs the program once over the whole plan, so rules can join steps.
 
 ### Fixed
 
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** `vak::memory::SecretScrubber` and its types are behind a new `secret-scrubbing` feature, off by default (`full` includes it). Nothing in the kernel calls the scrubber, so it is no longer exported as if it protected tool calls or the audit log. Code that uses it adds `features = ["secret-scrubbing"]`. In Python, `MemoryConfig.enable_secret_scrubbing` now defaults to `False` and says it isn't applied; it never was.
+- Datalog rule 3 lets an agent with the `read_sensitive` capability (`READ_SENSITIVE`) read a sensitive file. No default fact grants it.
 - `examples/code_auditor_python.py` now runs through the kernel. Its file reads and findings are guarded tools; the policy refuses its attempts to read `.env` or write a file, and it prints the audit chain check, Merkle root and signed tree head. It used to import nothing from `vak`. `python/tests/test_examples.py` runs it against the native module.
 - A WASM skill's manifest `max_memory_mb` (64 MiB when unset) is now enforced when it is below the kernel's limit. Skills used to get the kernel's limit whatever the manifest said. `ToolRequest` has a new public field, so code that builds it with struct literal syntax needs `memory_limit_bytes: None`.
 - YAML is read and written with `serde-saphyr` instead of the deprecated `serde_yaml`. This drops `unsafe-libyaml` (RUSTSEC-2024-0449) from the dependency tree. Written manifests now quote version strings such as `"1.0.0"`.
