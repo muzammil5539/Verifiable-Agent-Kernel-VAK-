@@ -404,8 +404,10 @@ class VakKernel:
             action: The action/method to invoke on the tool.
             parameters: Input parameters for the tool.
             timeout_ms: Time limit; applies when tighter than the kernel's.
-            memory_limit_bytes: Memory limit; must be at least what the
-                kernel gives every skill, since it takes no per-call limit.
+            memory_limit_bytes: Memory limit; a WASM skill runs under it
+                when it is tighter than the kernel's. A built-in tool or a
+                Python function can't be held to one, so a tighter limit on
+                one of those is refused and nothing runs.
 
         Returns:
             The tool execution response. A tool that ran and failed has

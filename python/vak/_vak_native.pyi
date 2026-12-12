@@ -296,7 +296,8 @@ class Kernel:
         WASM skills take. The kernel's policy decides, its audit log records
         the decision before the tool runs and the outcome after, and the
         call stops at ``timeout_ms`` or the kernel's own limit, whichever is
-        sooner.
+        sooner. A WASM skill runs under ``memory_limit`` when it is tighter
+        than the kernel's limit.
 
         Returns:
             ``request_id`` (str), ``success`` (bool), ``result`` (the tool's
@@ -306,10 +307,10 @@ class Kernel:
         Raises:
             PermissionError: The kernel's policy refused the call; ``args``
                 is ``(policy_id, reason)``. Nothing ran.
-            ValueError: The agent is not registered, or ``memory_limit`` is
-                below what the kernel gives every skill. Nothing ran.
+            ValueError: The agent is not registered. Nothing ran.
             RuntimeError: The kernel refused the call for another reason (an
-                unknown tool, say). Nothing ran.
+                unknown tool, or a ``memory_limit`` tighter than the kernel's
+                on a tool that runs in this process). Nothing ran.
         """
         ...
 

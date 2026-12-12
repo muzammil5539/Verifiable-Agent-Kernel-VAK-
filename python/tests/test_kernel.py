@@ -222,7 +222,7 @@ class TestToolExecution:
         assert response.success is False
         assert response.error
 
-    def test_a_memory_limit_below_the_kernels_is_refused(self, native):
+    def test_a_memory_limit_on_a_built_in_is_refused(self, native):
         kernel = kernel_with("test-agent")
         with pytest.raises(ToolExecutionError, match="nothing ran"):
             kernel.execute_tool("test-agent", "echo", "say", memory_limit_bytes=1024 * 1024)

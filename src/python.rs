@@ -325,9 +325,9 @@ fn py_to_json(obj: Bound<'_, PyAny>) -> PyResult<serde_json::Value> {
 /// The memory limit, in MiB, [`PyKernel::default`] gives every WASM skill:
 /// the Python SDK's default `memory_limit_bytes` for an agent.
 ///
-/// The kernel takes no per-call memory limit, so `execute_tool` refuses a
-/// call that asks for less than the kernel enforces rather than run it
-/// under a looser limit than asked.
+/// A call that asks for less runs a WASM skill under the smaller limit. A
+/// built-in or a Python function can't be held to one, so the kernel
+/// refuses that call rather than run it under a looser limit than asked.
 #[cfg(feature = "python")]
 pub const NATIVE_SKILL_MEMORY_MB: u64 = 128;
 
@@ -814,21 +814,24 @@ impl PyKernel {
         self.ensure_initialized()?;
         let agent = self.agent(agent_id)?;
 
-        let kernel_mb = self.kernel.config().resources.max_memory_mb;
-        if memory_limit < kernel_mb.saturating_mul(1024 * 1024) {
-            return Err(PyValueError::new_err(format!(
-                "memory_limit of {memory_limit} bytes is below the {kernel_mb} MiB \
-                 the kernel gives every skill; it can't run a call under a tighter limit, \
-                 so nothing ran"
-            )));
-        }
-
         let params_val = py_to_json(params.as_any().clone())?;
-        let request = ToolRequest::new(
+        let mut request = ToolRequest::new(
             tool_id,
             serde_json::json!({"action": action, "params": params_val}),
         )
         .with_timeout(timeout_ms);
+        // Only a limit tighter than the kernel's changes anything. The kernel
+        // holds a WASM skill to it and refuses it for a tool that runs in its
+        // own process, where no per-call limit can hold.
+        let kernel_bytes = self
+            .kernel
+            .config()
+            .resources
+            .max_memory_mb
+            .saturating_mul(1024 * 1024);
+        if memory_limit < kernel_bytes {
+            request = request.with_memory_limit(memory_limit);
+        }
 
         // Release the GIL while the tool runs.
         let (kernel, runtime) = (Arc::clone(&self.kernel), Arc::clone(&self.runtime));
@@ -1511,14 +1514,14 @@ mod tests {
             // An agent that isn't registered.
             let unknown = run(&mut kernel, "echo", "nobody", 128 << 20).unwrap_err();
             assert!(unknown.is_instance_of::<PyValueError>(py), "{unknown}");
-            // A memory limit tighter than the kernel enforces.
+            // A memory limit on a built-in, which can't be held to one.
             let tight = run(&mut kernel, "echo", "agent-1", 1 << 20).unwrap_err();
             assert!(tight.to_string().contains("nothing ran"), "{tight}");
 
-            // Only the refusal reached the kernel, and nothing ran.
+            // Both refusals are recorded, and nothing ran.
             let log = kernel.runtime.block_on(kernel.kernel.get_audit_log());
-            assert_eq!(log.len(), 1);
-            assert!(log[0].outcome.is_none());
+            assert_eq!(log.len(), 2);
+            assert!(log.iter().all(|entry| entry.outcome.is_none()));
 
             // A built-in that ran and failed reports failure.
             let failed = run(&mut kernel, "calculator", "agent-1", 128 << 20).unwrap();

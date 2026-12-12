@@ -51,6 +51,7 @@ def test_a_tool_that_fails_reports_failure(native):
     assert result["error"]
 
 
-def test_a_tighter_memory_limit_than_the_kernel_enforces_is_refused(native):
-    with pytest.raises(ValueError, match="nothing ran"):
+def test_a_tighter_memory_limit_on_a_built_in_is_refused(native):
+    # Built-ins run in this process, where a per-call limit can't hold.
+    with pytest.raises(RuntimeError, match="nothing ran"):
         native.execute_tool("echo", "agent-1", "say", {}, 5000, 1024 * 1024)
