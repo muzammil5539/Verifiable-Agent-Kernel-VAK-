@@ -223,17 +223,15 @@ request path. In order of leverage:
       registry's `required_permissions` list grants nothing. A dependency's
       `version_req` is a Cargo-style range, resolved to the highest listed
       version that isn't yanked.
-- [ ] **Gate high-risk actions on the neuro-symbolic reasoner.** PRM scoring,
-      the Datalog safety engine (`src/reasoner/datalog.rs`), and the Z3
-      verification gateway are implemented and unit-tested, but
-      `neurosymbolic_pipeline.rs` is an opt-in parallel path, not something
-      `Kernel::execute` calls by default. Define what "high-risk" means for a
-      `ToolRequest` (a policy attribute? an explicit tool tag?) and route those
-      through PRM → Datalog → Z3 before dispatch, matching the vision's
-      "neural proposal → symbolic verification → execution" sandwich. Note
-      `Z3Verifier` shells out to a `z3` binary via `std::process::Command` —
-      decide what happens when it's not installed (currently: verification is
-      silently unavailable).
+- [x] **Gate high-risk actions on the neuro-symbolic reasoner.** Done
+      (docs/adr/0025): a tool is high-risk when `policy.argument_limits` lists
+      it, and `ArgumentLimitGuard` checks its arguments against the listed
+      limits in Rust with `ConstraintVerifier`, after the Datalog guard. A
+      pass is `checked`, so `min_assurance: {tool: checked}` makes a call run
+      only if its limits held. No `z3` binary is needed: the arguments are
+      concrete values, so this is evaluation, not proof. The PRM (an LLM
+      judge) and the Z3 gateway stay off the call path; finding V2 is still
+      open for the gateway.
 
 - [x] **Ship the WASM skills for real.** Each of the five crates under
       `.github/skills/` has a `skill.yaml.in` template. `make skills` builds them

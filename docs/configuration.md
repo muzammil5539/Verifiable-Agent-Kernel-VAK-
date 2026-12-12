@@ -96,6 +96,7 @@ made at every start.
 | `min_assurance` | `{}` | Tool pattern to the guard strength (`experimental`, `heuristic`, `checked`, `enforced`) its calls must pass. |
 | `constitution` | `false` | Turn on the constitution guard. |
 | `datalog` | `false` | Turn on the Datalog safety guard. Needs the `reasoner` feature. |
+| `argument_limits` | unset | A YAML or JSON file of per-tool argument limits, checked by the argument-limits guard. Needs `reasoner`. A file that can't load stops the kernel from building. |
 | `prompt_injection` | unset | Turn on the prompt-injection guard, with these settings. Needs `reasoner`. |
 | `labels` | off | Information-flow labels: `enabled`, `sources`, `external`. |
 | `enable_caching`, `cache_ttl_seconds` | | Not used by the kernel. |
@@ -111,6 +112,21 @@ See [Writing policies](policies.md) for what each mode decides and how.
 | `allowlist_patterns` | `[]` | Regular expressions for text that is never flagged. |
 | `custom_patterns` | `[]` | Extra regular expressions to flag. |
 | `max_input_length` | `100000` | The most argument text, in bytes, the detector reads. Calls with more are denied, since the rest would go unchecked. |
+
+### `policy.argument_limits`
+
+The file lists tools, by name or pattern, and the limits on their arguments.
+A call to a listed tool runs only if it meets every limit; one that breaks a
+limit, or lacks a field a limit reads, is refused. A pass counts as `checked`,
+so `min_assurance` can require it. See [ADR 0025](adr/0025-high-risk-calls-are-checked-against-argument-limits-in-rust.md).
+
+```yaml
+tools:
+  - tool: transfer_funds
+    constraints:
+      - { name: amount_cap, type: BETWEEN, field: amount, min: 1, max: 9999 }
+      - { name: known_currency, type: IN, field: currency, values: [USD, EUR] }
+```
 
 ## `resources`
 

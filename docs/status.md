@@ -61,7 +61,8 @@ each problem with file and line evidence.
 |---|---|---|
 | Process reward model scoring (PRM) | Heuristic, standalone | An LLM-as-judge prompt, not a trained model (finding R1). |
 | Tree-of-thoughts search (MCTS) | Heuristic, standalone | Value-guided search, no rollouts (finding R2). |
-| Z3 verification gateway | Standalone | Evaluates one concrete input; needs a `z3` binary on `PATH` (finding V2). |
+| Z3 verification gateway | Standalone | Evaluates one concrete input; needs a `z3` binary on `PATH` (finding V2). For limits on a call's arguments, use `policy.argument_limits` instead, which needs no solver. |
+| Argument limits for high-risk tools | On the call path | `policy.argument_limits` names a file of per-tool limits; `ArgumentLimitGuard` (feature `reasoner`, assurance `checked`) checks them in Rust and denies a call that breaks one or lacks a field one reads ([ADR 0025](adr/0025-high-risk-calls-are-checked-against-argument-limits-in-rust.md)). |
 | Zero-knowledge proofs | Experimental | Feature `experimental-zk`. **Not a proof system**: any 64-character hex response verifies (finding V1). |
 | Memory tiers (working, episodic, semantic) | Standalone | Episodic tier is Merkle-chained. Vector search is a brute-force scan; the HNSW and IVF options are not implemented (finding M1). |
 | Sparse Merkle tree | Standalone | Fixed and tested ([ADR 0015](adr/0015-sparse-merkle-tree-derives-every-node-and-checks-proofs.md)), not on the request path. |
@@ -83,10 +84,7 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
    tighten its limits yet.
 3. **S3 archives, the rest.** Uploads are signed; next, cross-region
    consistency checks and a CI run against MinIO.
-4. **High-risk actions through the reasoner.** Route calls marked high-risk
-   through PRM, Datalog and Z3 before they run, and decide what happens when
-   `z3` isn't installed.
-5. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
+4. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
    `cedar-policy` still depends on it, and VAK's public types use
    `chrono::DateTime`, so the switch is a breaking change for a later release.
 
