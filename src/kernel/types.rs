@@ -281,6 +281,7 @@ impl PolicyDecision {
 ///         "encoding": "utf-8"
 ///     }),
 ///     timeout_ms: Some(5000),
+///     memory_limit_bytes: None,
 /// };
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -302,6 +303,17 @@ pub struct ToolRequest {
     /// to completion.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+
+    /// A memory limit for this call, in bytes, tighter than the kernel's
+    /// `resources.max_memory_mb`.
+    ///
+    /// WASM skills run under the smallest of this, the kernel's limit and
+    /// the limit the skill's manifest declares; this can never raise the
+    /// kernel's. Built-in tools and registered handlers run in the kernel's
+    /// own process, where no per-call limit can hold, so a call to one with
+    /// this set is refused and nothing runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_limit_bytes: Option<u64>,
 }
 
 impl ToolRequest {
@@ -313,6 +325,7 @@ impl ToolRequest {
             tool_name: tool_name.into(),
             parameters,
             timeout_ms: None,
+            memory_limit_bytes: None,
         }
     }
 
@@ -321,6 +334,23 @@ impl ToolRequest {
     pub fn with_timeout(mut self, timeout_ms: u64) -> Self {
         self.timeout_ms = Some(timeout_ms);
         self
+    }
+
+    /// Sets a memory limit for this call
+    /// ([`ToolRequest::memory_limit_bytes`]).
+    #[must_use]
+    pub fn with_memory_limit(mut self, bytes: u64) -> Self {
+        self.memory_limit_bytes = Some(bytes);
+        self
+    }
+
+    /// The memory limit for this call under a limit of `limit` bytes: the
+    /// smaller of the two.
+    #[must_use]
+    pub fn memory_limit(&self, limit: usize) -> usize {
+        self.memory_limit_bytes.map_or(limit, |bytes| {
+            limit.min(usize::try_from(bytes).unwrap_or(usize::MAX))
+        })
     }
 
     /// The time limit for this call under a kernel limit of `limit`: the

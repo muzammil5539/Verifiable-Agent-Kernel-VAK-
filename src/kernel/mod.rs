@@ -1171,6 +1171,24 @@ impl Kernel {
             }
         }
 
+        if request.memory_limit_bytes.is_some() && self.runs_in_process(&request.tool_name).await {
+            // Built-ins and handlers share the kernel's memory, so a per-call
+            // limit can't hold. Refuse rather than run under a looser one.
+            let reason = format!(
+                "{} runs in the kernel's process, where a per-call memory limit can't \
+                 hold; only WASM skills take one, so nothing ran",
+                request.tool_name
+            );
+            warn!(agent_id = %agent_id, tool = %request.tool_name, "Memory limit on an in-process tool refused");
+            return Err((
+                deny(reason.clone(), "kernel.admission"),
+                KernelError::ToolExecutionFailed {
+                    tool_name: request.tool_name.clone(),
+                    reason,
+                },
+            ));
+        }
+
         if let Some(reason) = principal.scope_violation(&request.tool_name) {
             warn!(agent_id = %agent_id, tool = %request.tool_name, "Tool outside agent scope");
             return Err((
@@ -1183,6 +1201,15 @@ impl Kernel {
         }
 
         Ok(principal)
+    }
+
+    /// Whether `tool` is a built-in or a registered handler, which run in the
+    /// kernel's own process, rather than a WASM skill.
+    async fn runs_in_process(&self, tool: &str) -> bool {
+        matches!(
+            tool,
+            "echo" | "calculator" | "data_processor" | "system_info"
+        ) || self.tools.has_handler(tool).await
     }
 
     /// Records a refused request. The request is refused whether or not this
@@ -1799,6 +1826,7 @@ mod tests {
             tool_name: tool.to_string(),
             parameters: serde_json::json!({}),
             timeout_ms: Some(5000),
+            memory_limit_bytes: None,
         }
     }
 

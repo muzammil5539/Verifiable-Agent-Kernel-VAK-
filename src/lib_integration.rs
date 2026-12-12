@@ -415,6 +415,7 @@ impl VakAgent {
             tool_name: tool_call.name.clone(),
             parameters: tool_call.arguments.clone(),
             timeout_ms: Some(30_000),
+            memory_limit_bytes: None,
         };
 
         // Execute through kernel (includes scope, budget, policy and audit)
@@ -702,6 +703,7 @@ impl VakRuntime {
             tool_name: tool_call.name.clone(),
             parameters: tool_call.arguments.clone(),
             timeout_ms: Some(self.config.default_timeout.as_millis() as u64),
+            memory_limit_bytes: None,
         };
 
         let response = self

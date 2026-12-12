@@ -139,7 +139,9 @@ impl Skills {
     ///    [`KernelError::ToolNotFound`].
     /// 2. On a blocking-pool thread: prepare the module the skill was
     ///    verified with (cached by digest; a changed file is refused), then
-    ///    run it with the kernel's fuel, memory and wall-clock limits.
+    ///    run it with the kernel's fuel and wall-clock limits, and the
+    ///    smallest of the kernel's, the manifest's and the call's memory
+    ///    limits.
     ///
     /// The skill never runs on a Tokio worker, so a slow or spinning skill
     /// can't stall other requests. A panic on the blocking thread fails this
@@ -199,6 +201,12 @@ impl Skills {
         };
         let mut limits = self.limits.clone();
         limits.timeout = request.time_limit(limits.timeout);
+        // The skill's manifest declares the most memory it needs; it never
+        // gets more than that, the kernel's limit or the call's.
+        let declared = usize::try_from(manifest.permissions.max_memory_mb)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(1024 * 1024);
+        limits.memory_limit = request.memory_limit(limits.memory_limit.min(declared));
         let input = request.parameters.clone();
 
         let joined = tokio::task::spawn_blocking(move || {

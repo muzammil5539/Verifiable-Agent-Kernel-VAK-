@@ -814,6 +814,7 @@ mod tests {
             tool_name: tool_name.to_string(),
             parameters: serde_json::json!({}),
             timeout_ms: Some(5000),
+            memory_limit_bytes: None,
         }
     }
 
