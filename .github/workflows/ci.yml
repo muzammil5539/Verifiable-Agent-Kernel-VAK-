@@ -138,6 +138,9 @@ jobs:
           RUSTFS_ADDRESS: 0.0.0.0:9000
           RUSTFS_ACCESS_KEY: vak-ci-access
           RUSTFS_SECRET_KEY: vak-ci-secret-key
+          # The backends ask for SSE-S3 by default, which needs a master
+          # key. A fixed test key: it guards nothing.
+          RUSTFS_SSE_S3_MASTER_KEY: dmFrLWNpLXRlc3Qta2V5LWd1YXJkcy1ub3RoaW5nISE=
     env:
       VAK_S3_TEST_ENDPOINT: http://127.0.0.1:9000
       VAK_S3_TEST_ACCESS_KEY: vak-ci-access
