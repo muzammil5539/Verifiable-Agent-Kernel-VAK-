@@ -1,6 +1,7 @@
 # VAK API Reference
 
-> **Verifiable Agent Kernel (VAK) v0.4.0** -- Complete API Reference
+> An overview of the public API of VAK 0.4.0. The generated reference for the
+> Rust crate is on [docs.rs/vak](https://docs.rs/vak).
 
 ---
 
@@ -1815,40 +1816,39 @@ pub trait SecretsProvider: Send + Sync {
 
 ## Python SDK API
 
-**Module:** `python/vak/`
+**Module:** `python/vak/`. Install with `pip install verifiable-agent-kernel`.
+The [Python SDK guide](docs/python-sdk.md) covers it in full.
 
 ### VakKernel
 
 ```python
-from vak import VakKernel, AgentConfig
+from vak import AgentConfig, VakKernel
 
-kernel = VakKernel()
+kernel = VakKernel()                     # or VakKernel.from_config("vak.yaml")
 kernel.initialize()
+kernel.register_agent(AgentConfig(agent_id="analyst-001", name="Data Analyst", role="analyst"))
 
-# Register agent
-agent = AgentConfig(
-    agent_id="analyst-001",
-    name="Data Analyst",
-    capabilities=["read", "compute"],
-    metadata={"department": "research"},
-)
-kernel.register_agent(agent)
+# Would this call be allowed? Nothing runs, nothing is recorded.
+decision = kernel.evaluate_policy("analyst-001", "echo", {"text": "hi"})
 
-# Evaluate policy
-decision = kernel.evaluate_policy("analyst-001", "read", {"resource": "/data"})
+# Run a tool through Kernel::execute. The tool receives {"action": ..., "params": ...}.
+response = kernel.execute_tool("analyst-001", "echo", "say", {"text": "hi"})
+response.success, response.result, response.receipt
 
-# Execute tool
-response = kernel.execute_tool("analyst-001", "calculator", "add", {"a": 1, "b": 2})
+# The kernel's audit log
+kernel.get_audit_logs(agent_id="analyst-001")
+kernel.verify_audit_chain()
+kernel.export_audit_receipt()            # the signed tree head
 
-# Audit trail
-logs = kernel.get_audit_logs(agent_id="analyst-001")
-
-# Context managers
-with kernel.session(agent) as k:
-    result = k.execute_tool("analyst-001", "calculator", "add", {"a": 1, "b": 2})
+# An agent registered for the length of a block
+with kernel.session(AgentConfig(agent_id="temp", name="Temp")) as k:
+    k.execute_tool("temp", "echo", "say", {"text": "hi"})
 
 kernel.shutdown()
 ```
+
+`register_tool(name, func)` and `guard(agent_id)` are on `main` and not in
+the 0.4.0 package.
 
 ### Exception Hierarchy
 
@@ -1866,13 +1866,11 @@ from vak import VakError, PolicyViolationError, AgentNotFoundError, ToolExecutio
 
 ```python
 from vak import (
-    AgentConfig,       # agent_id, name, description, capabilities, metadata
-    ToolRequest,       # agent_id, tool_id, action, parameters
-    ToolResponse,      # success, result, error, execution_time_ms
-    PolicyRule,        # id, effect, principal, action, resource, conditions
-    PolicyCondition,   # field, operator, value
-    AuditEntry,        # id, timestamp, agent_id, action, decision
-    RiskLevel,         # LOW, MEDIUM, HIGH, CRITICAL
+    AgentConfig,       # agent_id, name, role, description, capabilities, allowed_tools, trusted, attributes, metadata
+    ToolRequest,       # agent_id, tool_id, action, parameters, timeout_ms, memory_limit_bytes
+    ToolResponse,      # success, result, error, execution_time_ms, receipt
+    AuditEntry,        # entry_id, timestamp, agent_id, action, policy_decision, details
+    PolicyDecision,    # effect, policy_id, reason
     PolicyEffect,      # ALLOW, DENY
 )
 ```
@@ -1881,104 +1879,14 @@ from vak import (
 
 ## Configuration Reference
 
-### YAML Configuration File
-
-```yaml
-# vak.yaml
-name: "production-kernel"
-max_concurrent_agents: 100
-max_execution_time:
-  secs: 60
-  nanos: 0
-
-security:
-  enable_sandboxing: true
-  require_signed_requests: true
-  allowed_tools: ["calculator", "echo"]
-  blocked_tools: ["shell"]
-  enable_rate_limiting: true
-  max_requests_per_minute: 120
-
-audit:
-  enabled: true
-  log_level: "info"
-  log_path: "/var/log/vak/audit.db"
-  format: "sqlite"   # or "jsonl" (default)
-  include_bodies: false
-  max_log_size_bytes: 104857600
-  retention_count: 10
-
-policy:
-  enabled: true
-  default_decision: "deny"
-  policy_paths: ["policies/"]
-  format: "yaml"     # or "cedar" (feature `cedar`)
-  enable_caching: true
-  cache_ttl_seconds: 300
-
-resources:
-  max_memory_mb: 256
-  max_cpu_time_ms: 10000
-  max_connections: 10
-  max_request_size_bytes: 1048576
-  max_response_size_bytes: 10485760
-```
-
-### Policy File Format
-
-```yaml
-# policies/example.yaml
-rules:
-  - id: "allow-read-data"
-    effect: "permit"
-    principal: "Agent::\"analyst-*\""
-    action: "Action::\"Tool::file_read\""
-    resource: "File::\"/data/*\""
-    conditions:
-      - field: "agent_role"
-        operator: Equals
-        value: "analyst"
-      - field: "time_of_day"
-        operator: GreaterThan
-        value: 8
-    priority: 100
-    description: "Allow analysts to read data files during work hours"
-
-  - id: "deny-system-files"
-    effect: "forbid"
-    principal: "Agent::*"
-    action: "Action::\"Tool::file_*\""
-    resource: "File::\"/etc/*\""
-    conditions: []
-    priority: 200
-    description: "Block all access to system files"
-```
-
-### Skill Manifest Format
-
-```yaml
-# skill.yaml
-name: my_skill
-version: "0.1.0"
-description: "Skill description"
-author: "Author Name"
-license: "MIT"
-module: target/wasm32-unknown-unknown/release/my_skill.wasm
-capabilities:
-  - compute
-limits:
-  max_memory_pages: 16       # 16 * 64KB = 1MB
-  max_execution_time_ms: 1000
-exports:
-  - name: execute
-    input_schema:
-      type: object
-      properties:
-        operation:
-          type: string
-    output_schema:
-      type: object
-```
+- **Kernel configuration file** (YAML or JSON, read by `KernelConfig::from_file`,
+  the `vak` command and `VakKernel.from_config`): every key, its default and
+  whether it is used yet are in [docs/configuration.md](docs/configuration.md).
+- **Policy files:** YAML rules (`permit`/`forbid`, patterns, conditions such
+  as `principal.role == "analyst"`) and Cedar are in
+  [docs/policies.md](docs/policies.md). Complete examples are in `policies/`.
+- **Skill manifests:** fields, signing and limits are in
+  [docs/skills.md](docs/skills.md).
 
 ---
 
