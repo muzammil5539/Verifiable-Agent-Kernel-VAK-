@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VAK Cloud waitlist</title>
+<meta name="description" content="Join the waitlist for VAK Cloud, independent witnessing for the Verifiable Agent Kernel's audit log.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+.hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c0a1d);--band:light-dark(#f3f0ff,#15122e);--ink:light-dark(#120d33,#ecebff);--soft:light-dark(#4a4570,#a9a6cc);--line:light-dark(#dcd5ff,#2c2756);--vio:light-dark(#5b3df5,#8f75ff);--cy:#22c3e6;--card:light-dark(#ffffff,#1a1638)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.in{max-width:1180px;margin:0 auto}
+nav{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+nav b{display:flex;align-items:center;gap:10px;font-size:18px}
+nav div{display:flex;gap:18px;flex-wrap:wrap}
+a{color:var(--vio)}
+nav a{color:var(--soft);text-decoration:none;font-size:15px}
+nav a:hover{color:var(--ink)}
+.hero{background:var(--band);border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:clamp(24px,4vw,56px);align-items:center}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0 0 16px}
+.lede{font-size:18px;color:var(--soft);max-width:34em;margin:0 0 24px}
+form{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:grid;gap:14px;max-width:520px}
+label{font-size:14px;font-weight:600;display:grid;gap:6px}
+input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:11px 12px;min-height:44px;width:100%}
+input:focus,select:focus,button:focus-visible{outline:3px solid color-mix(in srgb,var(--vio) 45%,transparent);outline-offset:1px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+button{font:inherit;font-weight:600;font-size:16px;min-height:48px;border:0;border-radius:10px;background:var(--vio);color:#fff;cursor:pointer}
+button:hover{filter:brightness(1.08)}
+.note{font-size:13px;color:var(--soft);margin:0}
+#msg{font-size:14px;margin:0;color:var(--ink);background:color-mix(in srgb,var(--cy) 16%,transparent);border-radius:8px;padding:10px 12px}
+#msg[hidden]{display:none}
+.rcpt{background:#0f0c26;color:#e8e6ff;border-radius:18px;padding:22px;box-shadow:0 24px 60px -24px rgba(40,20,120,.55);border:1px solid #2f2966;font:13.5px/1.6 "JetBrains Mono",ui-monospace,monospace;position:relative;overflow:hidden}
+.rcpt:before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:linear-gradient(90deg,#7c5cff,#22c3e6)}
+.rcpt h3{font:600 15px/1.3 Inter,sans-serif;margin:4px 0 14px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ok{color:#33e0a8;font-weight:600}
+.row{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:10px;padding:5px 0;border-bottom:1px dashed #2f2966}
+.row span:first-child{color:#9c97d1}
+.row span:last-child{overflow-wrap:anywhere}
+.tree{display:flex;align-items:flex-end;gap:6px;margin:16px 0 8px;height:54px}
+.tree i{flex:1;border-radius:4px 4px 0 0;background:#2b2560}
+.tree i.on{background:linear-gradient(#7c5cff,#22c3e6)}
+.sample{font:12px/1.4 Inter,sans-serif;color:#9c97d1;margin:10px 0 0}
+h2{font-size:clamp(26px,3vw,34px);line-height:1.1;margin:0 0 10px;letter-spacing:-.01em}
+.sub{color:var(--soft);margin:0 0 28px;max-width:44em}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;counter-reset:s}
+.steps div{border-top:3px solid var(--vio);padding-top:14px}
+.steps b{display:block;font-size:17px;margin-bottom:6px}
+.steps p{margin:0;color:var(--soft)}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.plan{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:10px}
+.plan.hot{border:2px solid var(--vio)}
+.plan h3{margin:0;font-size:18px}
+.price{font-size:36px;font-weight:700;letter-spacing:-.02em;line-height:1}
+.price small{font-size:15px;font-weight:500;color:var(--soft)}
+.plan ul{margin:0;padding-left:1.1em;color:var(--soft)}
+.plan li{margin:3px 0}
+.tag{align-self:flex-start;font-size:12px;font-weight:600;color:var(--vio);background:color-mix(in srgb,var(--vio) 14%,transparent);border-radius:99px;padding:3px 10px}
+.extra{margin:18px 0 0;color:var(--soft)}
+.faq{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 40px}
+.faq h3{font-size:17px;margin:0 0 6px}
+.faq p{margin:0;color:var(--soft)}
+footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px}
+footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+@media(max-width:860px){.grid,.faq{grid-template-columns:minmax(0,1fr)}.steps,.plans{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:460px){.two{grid-template-columns:minmax(0,1fr)}.row{grid-template-columns:minmax(0,1fr);gap:0}}
+</style>
+</head>
+<body>
+
+<header class="band hero" style="padding-block:20px 8px">
+  <nav class="in">
+    <b><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="g" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse"><stop stop-color="#7c5cff"/><stop offset="1" stop-color="#22c3e6"/></linearGradient></defs><path d="M16 2 4 6.5v8.2c0 7.3 5.1 13.6 12 15.3 6.9-1.7 12-8 12-15.3V6.5L16 2Z" fill="url(#g)"/><path d="m10.5 16.2 3.8 3.8 7.4-7.6" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>VAK Cloud</b>
+    <div><a href="#how">How it works</a><a href="#plans">Plans</a><a href="#faq">Questions</a><a href="/">Docs</a></div>
+  </nav>
+</header>
+
+<section class="band hero">
+  <div class="in grid">
+    <div>
+      <h1>Proof that holds up outside your servers</h1>
+      <p class="lede">VAK already checks every tool call your AI agent makes and writes it to a tamper-evident log. VAK Cloud keeps an independent, timestamped copy of that log's signed tree heads, so a customer or auditor can verify a receipt without trusting you or us.</p>
+      <form id="wl" novalidate>
+        <label for="email">Work email<input id="email" name="email" type="email" autocomplete="email" placeholder="you@company.com" required></label>
+        <div class="two">
+          <label for="plan">Plan you'd start on<select id="plan" name="plan"><option value="">Not sure yet</option><option>Starter</option><option>Team</option><option>Integration help</option></select></label>
+          <label for="agents">Agents in production<select id="agents" name="agents"><option value="">Choose one</option><option>None yet</option><option>1 to 2</option><option>3 to 10</option><option>More than 10</option></select></label>
+        </div>
+        <label for="use">What do your agents do? <span style="font-weight:400;color:var(--soft)">Optional</span><input id="use" name="use" type="text" placeholder="For example, refunds in a support desk"></label>
+        <label class="hp" aria-hidden="true">Leave this empty<input name="website" type="text" tabindex="-1" autocomplete="off"></label>
+        <button type="submit">Join the waitlist</button>
+        <p id="msg" role="status" hidden></p>
+        <p class="note">One email when VAK Cloud opens, and nothing else. The kernel stays free and open source either way.</p>
+      </form>
+    </div>
+    <div class="rcpt" aria-label="Sample receipt for one tool call">
+      <h3><span>Receipt · tool call 18,342</span><span class="ok">Verified</span></h3>
+      <div class="row"><span>agent</span><span>support-bot</span></div>
+      <div class="row"><span>tool</span><span>refunds.issue</span></div>
+      <div class="row"><span>decision</span><span class="ok">allow · policy v12</span></div>
+      <div class="row"><span>request hash</span><span>9f1c…a07e</span></div>
+      <div class="row"><span>log entries</span><span>36,683 and 36,684</span></div>
+      <div class="row"><span>tree head</span><span>signed Ed25519, size 36,700</span></div>
+      <div class="row"><span>witnessed</span><span>by VAK Cloud, within the hour</span></div>
+      <div class="tree" aria-hidden="true"><i style="height:30%"></i><i style="height:45%"></i><i style="height:38%"></i><i class="on" style="height:100%"></i><i style="height:52%"></i><i style="height:41%"></i><i style="height:60%"></i><i style="height:35%"></i></div>
+      <p class="sample">Sample receipt with made-up values. The request itself never leaves your servers; only its hash does.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="how">
+  <div class="in">
+    <h2>Your log, checked by someone other than you</h2>
+    <p class="sub">A signed log proves nothing was changed after signing. An outside copy of the signatures proves you didn't quietly start a new log.</p>
+    <div class="steps">
+      <div><b>Your kernel signs</b><p>VAK runs in your stack as it does today and signs a tree head for its audit log.</p></div>
+      <div><b>VAK Cloud witnesses</b><p>Every hour it stores that tree head with a timestamp and checks it extends the last one.</p></div>
+      <div><b>Anyone verifies</b><p>A public receipt page shows a call was allowed and logged, using only hashes and signatures.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="plans" style="background:var(--band)">
+  <div class="in">
+    <h2>Planned plans</h2>
+    <p class="sub">Prices are planned and may change before launch. Every paid plan starts with a 14-day trial.</p>
+    <div class="plans">
+      <div class="plan"><h3>Open source</h3><div class="price">Free</div><ul><li>The full kernel, CLI and Python package</li><li>Your own signed log and receipts</li><li>MIT or Apache-2.0</li></ul></div>
+      <div class="plan hot"><span class="tag">A good first plan</span><h3>Starter</h3><div class="price">$29<small> a month</small></div><ul><li>1 project, 100,000 log entries a month</li><li>90 days of witnessed tree heads</li><li>Public receipt page and email alerts</li><li>3 seats</li></ul></div>
+      <div class="plan"><h3>Team</h3><div class="price">$149<small> a month</small></div><ul><li>5 projects, 1 million log entries a month</li><li>1 year of witnessed tree heads</li><li>Slack and webhook alerts</li><li>Signed evidence exports, unlimited seats</li></ul></div>
+    </div>
+    <p class="extra">Extra entries are $5 per 100,000. <b>Integration help:</b> $1,000 per agent, one time, to wire VAK into an agent you already run.</p>
+  </div>
+</section>
+
+<section class="band" id="faq">
+  <div class="in">
+    <h2>Questions</h2>
+    <div class="faq">
+      <div><h3>Will the kernel stay free?</h3><p>Yes. VAK is open source under MIT or Apache-2.0. VAK Cloud is an optional hosted witness on top.</p></div>
+      <div><h3>What does VAK Cloud store?</h3><p>Hashes and signed tree heads. Tool call arguments and results stay on your servers.</p></div>
+      <div><h3>When does it open?</h3><p>There's no date yet. People on the waitlist hear first, and early teams help shape the plans.</p></div>
+      <div><h3>Can I run the witness myself?</h3><p>Yes. Consistency proofs are part of the open-source kernel. VAK Cloud saves you running and keeping the copy.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer class="band" style="padding-block:24px">
+  <div class="in"><span>VAK Cloud is a planned service for the Verifiable Agent Kernel.</span><span><a href="https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-">GitHub</a> · <a href="/">Docs</a></span></div>
+</footer>
+
+<script>
+{
+  const f = document.getElementById('wl'), m = document.getElementById('msg'), e = document.getElementById('email'), b = f.querySelector('button');
+  const say = t => { m.hidden = false; m.textContent = t; };
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    if (!e.value || !e.checkValidity()) { say('Enter an email address so we can tell you when VAK Cloud opens.'); e.focus(); return; }
+    const d = new FormData(f);
+    b.disabled = true; say('Adding you to the list...');
+    try {
+      const r = await fetch('/api/waitlist', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: d.get('email'), plan: d.get('plan'), agents: d.get('agents'), use: d.get('use'), website: d.get('website') }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) { f.reset(); say("You're on the list. We'll send one email when VAK Cloud opens."); }
+      else say(j.error || 'Something went wrong. Please try again in a minute.');
+    } catch { say('Something went wrong. Please try again in a minute.'); }
+    finally { b.disabled = false; }
+  });
+}
+</script>
+</body>
+</html>
