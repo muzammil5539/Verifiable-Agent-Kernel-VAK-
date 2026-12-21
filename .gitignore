@@ -89,3 +89,8 @@ benchmark-results.txt
 
 # Native extension built in place by `maturin develop`
 python/vak/*.so
+
+# Local env files (Neon and Vercel tooling write credentials here)
+.env
+.env.*
+!.env.example
