@@ -97,7 +97,7 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
         <label class="hp" aria-hidden="true">Leave this empty<input name="website" type="text" tabindex="-1" autocomplete="off"></label>
         <button type="submit">Join the waitlist</button>
         <p id="msg" role="status" hidden></p>
-        <p class="note">One email when VAK Cloud opens, and nothing else. The kernel stays free and open source either way.</p>
+        <p class="note">One email when VAK Cloud opens, and nothing else. <a href="#privacy">How we handle your email</a>. The kernel stays free and open source either way.</p>
       </form>
     </div>
     <div class="rcpt" aria-label="Sample receipt for one tool call">
@@ -134,7 +134,7 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
     <div class="plans">
       <div class="plan"><h3>Open source</h3><div class="price">Free</div><ul><li>The full kernel, CLI and Python package</li><li>Your own signed log and receipts</li><li>MIT or Apache-2.0</li></ul></div>
       <div class="plan hot"><span class="tag">A good first plan</span><h3>Starter</h3><div class="price">$29<small> a month</small></div><ul><li>1 project, 100,000 log entries a month</li><li>90 days of witnessed tree heads</li><li>Public receipt page and email alerts</li><li>3 seats</li></ul></div>
-      <div class="plan"><h3>Team</h3><div class="price">$149<small> a month</small></div><ul><li>5 projects, 1 million log entries a month</li><li>1 year of witnessed tree heads</li><li>Slack and webhook alerts</li><li>Signed evidence exports, unlimited seats</li></ul></div>
+      <div class="plan"><h3>Team</h3><div class="price">$99<small> a month</small></div><ul><li>5 projects, 1 million log entries a month</li><li>1 year of witnessed tree heads</li><li>Slack and webhook alerts</li><li>Unlimited seats</li><li>Signed evidence exports, once they ship. The launch price holds until then.</li></ul></div>
     </div>
     <p class="extra">Extra entries are $5 per 100,000. <b>Integration help:</b> $1,000 per agent, one time, to wire VAK into an agent you already run.</p>
   </div>
@@ -147,6 +147,7 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
       <div><h3>Will the kernel stay free?</h3><p>Yes. VAK is open source under MIT or Apache-2.0. VAK Cloud is an optional hosted witness on top.</p></div>
       <div><h3>What does VAK Cloud store?</h3><p>Hashes and signed tree heads. Tool call arguments and results stay on your servers.</p></div>
       <div><h3>When does it open?</h3><p>There's no date yet. People on the waitlist hear first, and early teams help shape the plans.</p></div>
+      <div id="privacy"><h3>What happens to my email?</h3><p>We keep your email, the plan and agent count you pick, and what you tell us about your agents, in a Postgres database hosted by Neon through Vercel. We use it only to send one email when VAK Cloud opens. We don't share or sell it, and we don't record your IP address. To have your details deleted, email <b>[CONTACT ADDRESS]</b> and we'll remove them.</p></div>
       <div><h3>Can I run the witness myself?</h3><p>Yes. Consistency proofs are part of the open-source kernel. VAK Cloud saves you running and keeping the copy.</p></div>
     </div>
   </div>
