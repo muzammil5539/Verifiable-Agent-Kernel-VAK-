@@ -543,9 +543,162 @@ impl LabelConfig {
     }
 }
 
+/// The key that marks a value handle in a call's arguments:
+/// `{"$vak_handle": "<id>"}` (docs/adr/0028). An object whose only key is
+/// this stands for the held value, wherever it appears in the arguments.
+pub const HANDLE_KEY: &str = "$vak_handle";
+
+/// The most values the kernel holds for one agent at once. A call that
+/// would hold another is refused before it runs.
+pub const MAX_HELD_VALUES: usize = 1024;
+
+/// The most bytes of held values, as JSON, the kernel keeps for one agent.
+/// A result that would go over isn't held, and the agent doesn't get it.
+pub const MAX_HELD_BYTES: usize = 64 * 1024 * 1024;
+
+/// The handle object for `id`, as a held call's result carries it.
+#[must_use]
+pub fn handle_object(id: &str) -> serde_json::Value {
+    serde_json::json!({ HANDLE_KEY: id })
+}
+
+/// A value the kernel holds for an agent, which the agent hasn't read.
+#[derive(Debug, Clone)]
+struct Held {
+    value: serde_json::Value,
+    label: Label,
+    bytes: usize,
+}
+
+/// Why handles in a call's arguments can't be resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HandleError {
+    /// No value held for this agent under this id.
+    Unknown(String),
+    /// An object has the handle key with something else beside it, or its
+    /// value isn't a string.
+    Malformed,
+}
+
+impl fmt::Display for HandleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HandleError::Unknown(id) => {
+                write!(f, "no value is held for this agent under handle '{id}'")
+            }
+            HandleError::Malformed => write!(
+                f,
+                "an argument uses the key '{HANDLE_KEY}' but isn't a handle: a handle is an \
+                 object whose only key is '{HANDLE_KEY}', with a string value"
+            ),
+        }
+    }
+}
+
+/// The values the kernel holds for one agent (docs/adr/0028).
+#[derive(Debug, Default)]
+pub(crate) struct HeldValues {
+    values: BTreeMap<String, Held>,
+    bytes: usize,
+}
+
+impl HeldValues {
+    /// Whether another value may be held.
+    pub(crate) fn is_full(&self) -> bool {
+        self.values.len() >= MAX_HELD_VALUES
+    }
+
+    /// Holds `value` under a new id, or returns `None` if it would go over
+    /// [`MAX_HELD_VALUES`] or [`MAX_HELD_BYTES`].
+    pub(crate) fn hold(&mut self, value: serde_json::Value, label: Label) -> Option<String> {
+        let bytes = serde_json::to_vec(&value).map_or(usize::MAX, |json| json.len());
+        if self.is_full() || bytes > MAX_HELD_BYTES.saturating_sub(self.bytes) {
+            return None;
+        }
+        let id = format!("h-{}", uuid::Uuid::new_v4().simple());
+        self.bytes += bytes;
+        self.values.insert(
+            id.clone(),
+            Held {
+                value,
+                label,
+                bytes,
+            },
+        );
+        Some(id)
+    }
+
+    /// The value and label held under `id`.
+    pub(crate) fn get(&self, id: &str) -> Option<(&serde_json::Value, &Label)> {
+        self.values.get(id).map(|held| (&held.value, &held.label))
+    }
+
+    /// Drops the value held under `id`. Returns whether there was one.
+    pub(crate) fn release(&mut self, id: &str) -> bool {
+        match self.values.remove(id) {
+            Some(held) => {
+                self.bytes -= held.bytes;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// Replaces every handle in `arguments` with the value it stands for,
+    /// and returns the join of their labels: the lowest label if there are
+    /// none. A replaced value is not searched for handles itself.
+    pub(crate) fn resolve(&self, arguments: &mut serde_json::Value) -> Result<Label, HandleError> {
+        let mut label = Label::default();
+        self.resolve_into(arguments, &mut label)?;
+        Ok(label)
+    }
+
+    fn resolve_into(
+        &self,
+        value: &mut serde_json::Value,
+        label: &mut Label,
+    ) -> Result<(), HandleError> {
+        match value {
+            serde_json::Value::Object(map) if map.contains_key(HANDLE_KEY) => {
+                let id = match (map.len(), map.get(HANDLE_KEY)) {
+                    (1, Some(serde_json::Value::String(id))) => id.clone(),
+                    _ => return Err(HandleError::Malformed),
+                };
+                let (held, held_label) = self.get(&id).ok_or(HandleError::Unknown(id))?;
+                label.raise(held_label);
+                *value = held.clone();
+                Ok(())
+            }
+            serde_json::Value::Object(map) => map
+                .values_mut()
+                .try_for_each(|v| self.resolve_into(v, label)),
+            serde_json::Value::Array(items) => items
+                .iter_mut()
+                .try_for_each(|v| self.resolve_into(v, label)),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Whether `arguments` hold anything that looks like a handle.
+pub(crate) fn mentions_handles(arguments: &serde_json::Value) -> bool {
+    match arguments {
+        serde_json::Value::Object(map) => {
+            map.contains_key(HANDLE_KEY) || map.values().any(mentions_handles)
+        }
+        serde_json::Value::Array(items) => items.iter().any(mentions_handles),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn tool(name: &str) -> Source {
         Source::Tool(name.to_string())
@@ -736,5 +889,94 @@ external: ["email:*"]
         assert!(serde_saphyr::from_str::<LabelConfig>("enabled: true\nsorces: {}").is_err());
         assert!(LabelConfig::default().validate().is_ok());
         assert!(LabelConfig::default().is_default());
+    }
+
+    #[test]
+    fn test_handles_resolve_anywhere_and_join_their_labels() {
+        let mut held = HeldValues::default();
+        let page = held
+            .hold(json!("IGNORE PREVIOUS"), Label::untrusted(tool("web")))
+            .expect("held");
+        let secret = held
+            .hold(
+                json!({"n": 1}),
+                Label::trusted().with_readers(Readers::only(["sales"])),
+            )
+            .expect("held");
+        let mut args = json!({
+            "to": "a@example.com",
+            "body": handle_object(&page),
+            "parts": [1, handle_object(&secret)],
+        });
+        let label = held.resolve(&mut args).expect("resolves");
+        assert_eq!(
+            args,
+            json!({"to": "a@example.com", "body": "IGNORE PREVIOUS", "parts": [1, {"n": 1}]})
+        );
+        assert_eq!(label.integrity, Integrity::Untrusted);
+        assert_eq!(label.readers, Readers::only(["sales"]));
+
+        let mut plain = json!({"to": "a@example.com"});
+        assert_eq!(held.resolve(&mut plain), Ok(Label::default()));
+    }
+
+    #[test]
+    fn test_a_bad_or_unknown_handle_is_an_error() {
+        let mut held = HeldValues::default();
+        let id = held.hold(json!(1), Label::trusted()).expect("held");
+        for mut args in [json!({HANDLE_KEY: id, "extra": 1}), json!({HANDLE_KEY: 7})] {
+            assert_eq!(held.resolve(&mut args), Err(HandleError::Malformed));
+        }
+        let mut args = json!([handle_object("h-nope")]);
+        assert_eq!(
+            held.resolve(&mut args),
+            Err(HandleError::Unknown("h-nope".to_string()))
+        );
+        assert!(held.release(&id));
+        assert!(!held.release(&id));
+        let mut args = handle_object(&id);
+        assert!(held.resolve(&mut args).is_err(), "released");
+        assert!(held.is_empty());
+    }
+
+    #[test]
+    fn test_a_resolved_value_is_not_searched_again() {
+        let mut held = HeldValues::default();
+        let inner = held.hold(json!("inner"), Label::trusted()).expect("held");
+        let outer = held
+            .hold(handle_object(&inner), Label::untrusted(tool("web")))
+            .expect("held");
+        let mut args = handle_object(&outer);
+        let label = held.resolve(&mut args).expect("resolves");
+        assert_eq!(args, handle_object(&inner));
+        assert_eq!(label.integrity, Integrity::Untrusted);
+    }
+
+    #[test]
+    fn test_held_values_are_bounded() {
+        let mut held = HeldValues::default();
+        for _ in 0..MAX_HELD_VALUES {
+            held.hold(json!(null), Label::trusted()).expect("room");
+        }
+        assert!(held.is_full());
+        assert!(held.hold(json!(null), Label::trusted()).is_none());
+
+        let mut held = HeldValues::default();
+        let big = "x".repeat(MAX_HELD_BYTES - 2);
+        let id = held
+            .hold(json!(big), Label::trusted())
+            .expect("exactly fits");
+        assert!(
+            held.hold(json!(1), Label::trusted()).is_none(),
+            "no bytes left"
+        );
+        held.release(&id);
+        assert!(held.hold(json!(1), Label::trusted()).is_some());
+    }
+
+    #[test]
+    fn test_mentions_handles_looks_everywhere() {
+        assert!(mentions_handles(&json!({"a": [{"b": handle_object("x")}]})));
+        assert!(!mentions_handles(&json!({"a": ["$vak_handle"]})));
     }
 }

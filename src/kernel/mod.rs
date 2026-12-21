@@ -634,7 +634,21 @@ impl KernelBuilder {
 #[derive(Debug, Default)]
 struct Contexts {
     labels: std::collections::HashMap<AgentId, Label>,
+    /// Values held for each agent, which it refers to by handle
+    /// (docs/adr/0028).
+    held: std::collections::HashMap<AgentId, ifc::HeldValues>,
     retired: std::collections::HashSet<AgentId>,
+}
+
+/// A refusal over value handles (docs/adr/0028).
+fn handle_refusal(reason: String) -> (PolicyDecision, KernelError) {
+    (
+        deny(reason.clone(), "kernel.handles"),
+        KernelError::PolicyViolation {
+            policy_id: "kernel.handles".to_string(),
+            reason,
+        },
+    )
 }
 
 /// The refusal of a call from a retired agent.
@@ -781,6 +795,8 @@ impl Kernel {
     /// [`Kernel::execute`] and [`Kernel::evaluate_policy`] alike. Returns
     /// whether it was active until now.
     ///
+    /// The values held for it (docs/adr/0028) are dropped too.
+    ///
     /// The label can only be freed if the agent can never call again: it
     /// still holds whatever it read, so a fresh label would let it shed
     /// what tainted it (docs/adr/0014). The kernel therefore keeps the
@@ -795,6 +811,7 @@ impl Kernel {
         let newly = {
             let mut contexts = self.contexts.write().await;
             contexts.labels.remove(agent_id);
+            contexts.held.remove(agent_id);
             contexts.retired.insert(*agent_id)
         };
         self.sessions
@@ -943,7 +960,7 @@ impl Kernel {
         session_id: &SessionId,
         request: ToolRequest,
     ) -> Result<ToolResponse, KernelError> {
-        self.mediate(agent_id, session_id, request, &Label::trusted())
+        self.mediate(agent_id, session_id, request, &Label::trusted(), false)
             .await
             .map(|(response, _)| response)
     }
@@ -982,13 +999,129 @@ impl Kernel {
         session_id: &SessionId,
         request: Labeled<ToolRequest>,
     ) -> Result<Labeled<ToolResponse>, KernelError> {
-        if !self.config.policy.labels.enabled {
-            return Err(KernelError::InvalidConfiguration {
-                message: "information-flow labels are off; set policy.labels.enabled to execute \
-                          labelled calls"
-                    .to_string(),
-            });
+        self.execute_with_label(agent_id, session_id, request, false)
+            .await
+    }
+
+    /// Executes a tool request like [`Kernel::execute_labeled`], but keeps a
+    /// successful result in the kernel and gives the agent a handle to it
+    /// instead (docs/adr/0028).
+    ///
+    /// The response's `result` is `{"$vak_handle": "<id>"}`, and its label
+    /// is the held value's. Since the agent hasn't seen the value, its
+    /// context label doesn't rise. To pass the value to a later call, put
+    /// the handle object anywhere in that call's arguments: the kernel
+    /// replaces it with the value before the policy, the guards and the
+    /// tool see the call, and the arguments' label is the agent's context
+    /// label joined with the label of every value they refer to. So a call
+    /// that moves an untrusted page into an email body is labelled
+    /// untrusted, while one that only names a recipient the agent chose is
+    /// not. [`Kernel::read_handle`] gives the agent the value itself, and
+    /// raises its context label then.
+    ///
+    /// A failed tool's error still reaches the agent, and raises its label
+    /// as with `execute_labeled`. The agent learns whether the tool
+    /// succeeded either way.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Kernel::execute_labeled`], and
+    /// [`KernelError::ResourceLimitExceeded`] if the agent already holds
+    /// [`ifc::MAX_HELD_VALUES`] values: then nothing runs. A result larger
+    /// than [`ifc::MAX_HELD_BYTES`] allows is not held, and the response is
+    /// a failure that doesn't carry it.
+    #[instrument(skip(self, request), fields(
+        agent_id = %agent_id,
+        session_id = %session_id,
+        tool = %request.value().tool_name
+    ))]
+    pub async fn execute_held(
+        &self,
+        agent_id: &AgentId,
+        session_id: &SessionId,
+        request: Labeled<ToolRequest>,
+    ) -> Result<Labeled<ToolResponse>, KernelError> {
+        self.execute_with_label(agent_id, session_id, request, true)
+            .await
+    }
+
+    /// Gives the agent a value the kernel holds for it, and raises the
+    /// agent's context label by the value's label, since the agent now holds
+    /// the data (docs/adr/0028). The value stays held until released.
+    ///
+    /// # Errors
+    ///
+    /// - [`KernelError::InvalidConfiguration`] if `policy.labels.enabled` is
+    ///   false.
+    /// - [`KernelError::AgentSuspended`] if the agent is retired.
+    /// - [`KernelError::PolicyViolation`] (`"kernel.handles"`) if nothing is
+    ///   held for this agent under `handle`. Another agent's handle is
+    ///   never found.
+    pub async fn read_handle(
+        &self,
+        agent_id: &AgentId,
+        handle: &str,
+    ) -> Result<Labeled<serde_json::Value>, KernelError> {
+        self.labels_required()?;
+        let mut guard = self.contexts.write().await;
+        let contexts = &mut *guard;
+        if contexts.retired.contains(agent_id) {
+            return Err(retired_refusal(agent_id).1);
         }
+        let Some((value, label)) = contexts
+            .held
+            .get(agent_id)
+            .and_then(|held| held.get(handle))
+        else {
+            return Err(
+                handle_refusal(ifc::HandleError::Unknown(handle.to_string()).to_string()).1,
+            );
+        };
+        let read = Labeled::new(value.clone(), label.clone());
+        contexts
+            .labels
+            .entry(*agent_id)
+            .or_default()
+            .raise(read.label());
+        Ok(read)
+    }
+
+    /// Drops a value the kernel holds for the agent. Returns whether there
+    /// was one. Its handle no longer resolves.
+    pub async fn release_handle(&self, agent_id: &AgentId, handle: &str) -> bool {
+        let mut contexts = self.contexts.write().await;
+        let Some(held) = contexts.held.get_mut(agent_id) else {
+            return false;
+        };
+        let released = held.release(handle);
+        if held.is_empty() {
+            contexts.held.remove(agent_id);
+        }
+        released
+    }
+
+    /// Refuses unless `policy.labels.enabled`.
+    fn labels_required(&self) -> Result<(), KernelError> {
+        if self.config.policy.labels.enabled {
+            Ok(())
+        } else {
+            Err(KernelError::InvalidConfiguration {
+                message: "information-flow labels are off; set policy.labels.enabled to execute \
+                          labelled calls or hold values"
+                    .to_string(),
+            })
+        }
+    }
+
+    /// [`Kernel::execute_labeled`] and [`Kernel::execute_held`].
+    async fn execute_with_label(
+        &self,
+        agent_id: &AgentId,
+        session_id: &SessionId,
+        request: Labeled<ToolRequest>,
+        hold: bool,
+    ) -> Result<Labeled<ToolResponse>, KernelError> {
+        self.labels_required()?;
         let (request, declared) = request.into_parts();
         // A declared label is recorded in the audit log and kept in the
         // agent's context, so its size is bounded.
@@ -1011,21 +1144,23 @@ impl Kernel {
             }
         }
         let (response, label) = self
-            .mediate(agent_id, session_id, request, &declared)
+            .mediate(agent_id, session_id, request, &declared, hold)
             .await?;
         Ok(Labeled::new(response, label))
     }
 
-    /// The mediation pipeline behind [`Kernel::execute`] and
-    /// [`Kernel::execute_labeled`]. Returns the response and the result's
-    /// label. The label is tracked, shown to the policy and recorded only
-    /// with `policy.labels.enabled`.
+    /// The mediation pipeline behind [`Kernel::execute`],
+    /// [`Kernel::execute_labeled`] and [`Kernel::execute_held`]. Returns the
+    /// response and the result's label. The label is tracked, shown to the
+    /// policy and recorded only with `policy.labels.enabled`, and handles
+    /// are resolved and results held (`hold`) only then.
     async fn mediate(
         &self,
         agent_id: &AgentId,
         session_id: &SessionId,
-        request: ToolRequest,
+        mut request: ToolRequest,
         declared: &Label,
+        hold: bool,
     ) -> Result<(ToolResponse, Label), KernelError> {
         // Stage 1: Admit.
         let principal = match self.admit(agent_id, session_id, &request).await {
@@ -1059,23 +1194,65 @@ impl Kernel {
         // came from, so the arguments get the agent's whole context label,
         // raised by anything the agent declared. A declared label joins the
         // context whatever the decision: the agent holds that data either
-        // way.
+        // way. Handles in the arguments are replaced by the values they
+        // stand for, whose labels join the arguments' label but not the
+        // context: the agent hasn't seen them (docs/adr/0028).
         let tracking = self.config.policy.labels.enabled;
         let args_label = {
-            let mut contexts = self.contexts.write().await;
+            let mut guard = self.contexts.write().await;
+            let contexts = &mut *guard;
             if contexts.retired.contains(agent_id) {
                 // Retired after admission: its label is gone, so it must not
                 // start a new one.
-                drop(contexts);
+                drop(guard);
                 let (decision, error) = retired_refusal(agent_id);
                 self.record_rejection(agent_id, session_id, &request, decision)
                     .await;
                 return Err(error);
             }
             if tracking {
-                let context = contexts.labels.entry(*agent_id).or_default();
-                context.raise(declared);
-                context.clone()
+                contexts
+                    .labels
+                    .entry(*agent_id)
+                    .or_default()
+                    .raise(declared);
+                let empty = ifc::HeldValues::default();
+                let held = contexts.held.get(agent_id).unwrap_or(&empty);
+                let resolved = if hold && held.is_full() {
+                    Err((
+                        deny(
+                            format!(
+                                "the agent already holds {} values, the most it may",
+                                ifc::MAX_HELD_VALUES
+                            ),
+                            "kernel.handles",
+                        ),
+                        KernelError::ResourceLimitExceeded {
+                            resource: "held values".to_string(),
+                            limit: ifc::MAX_HELD_VALUES as u64,
+                            requested: ifc::MAX_HELD_VALUES as u64 + 1,
+                        },
+                    ))
+                } else if ifc::mentions_handles(&request.parameters) {
+                    held.resolve(&mut request.parameters)
+                        .map_err(|e| handle_refusal(e.to_string()))
+                } else {
+                    Ok(Label::default())
+                };
+                match resolved {
+                    Ok(handles) => contexts
+                        .labels
+                        .get(agent_id)
+                        .cloned()
+                        .unwrap_or_default()
+                        .join(&handles),
+                    Err((decision, error)) => {
+                        drop(guard);
+                        self.record_rejection(agent_id, session_id, &request, decision)
+                            .await;
+                        return Err(error);
+                    }
+                }
             } else {
                 declared.clone()
             }
@@ -1243,16 +1420,35 @@ impl Kernel {
                 .source_label(&request.tool_name, origin)
                 .join(&args_label),
         };
+        // A held result stays in the kernel, and the agent's label doesn't
+        // rise (docs/adr/0028). `held` is `Some(None)` if it couldn't be
+        // held.
+        let mut held = None;
         if tracking {
-            let mut contexts = self.contexts.write().await;
+            let mut guard = self.contexts.write().await;
+            let contexts = &mut *guard;
             // An agent retired while its tool ran gets the result, but can
-            // make no further call, so its label stays freed.
-            if !contexts.retired.contains(agent_id) {
-                contexts
+            // make no further call, so its label stays freed and nothing is
+            // held for it.
+            let retired = contexts.retired.contains(agent_id);
+            match &execution_result {
+                Ok(value) if hold => {
+                    held = Some(if retired {
+                        None
+                    } else {
+                        contexts
+                            .held
+                            .entry(*agent_id)
+                            .or_default()
+                            .hold(value.clone(), result_label.clone())
+                    });
+                }
+                _ if retired => {}
+                _ => contexts
                     .labels
                     .entry(*agent_id)
                     .or_default()
-                    .raise(&result_label);
+                    .raise(&result_label),
             }
         }
 
@@ -1294,6 +1490,28 @@ impl Kernel {
             // A tool that doesn't exist is the caller's error, not a failed
             // execution, and must never be reported as anything that ran.
             Err(e @ KernelError::ToolNotFound { .. }) => return Err(e),
+            Ok(_) if held.is_some() => {
+                let (result, error) = match held.flatten() {
+                    Some(id) => (Some(ifc::handle_object(&id)), None),
+                    None => (
+                        None,
+                        Some(format!(
+                            "the tool ran, but its result wasn't held: the agent is retired, \
+                             or holding it would go over {} values or {} bytes",
+                            ifc::MAX_HELD_VALUES,
+                            ifc::MAX_HELD_BYTES
+                        )),
+                    ),
+                };
+                ToolResponse {
+                    request_id: request.request_id,
+                    success: result.is_some(),
+                    result,
+                    error,
+                    execution_time_ms,
+                    receipt,
+                }
+            }
             Ok(result) => ToolResponse {
                 request_id: request.request_id,
                 success: true,
