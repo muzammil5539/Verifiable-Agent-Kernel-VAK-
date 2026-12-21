@@ -223,6 +223,17 @@ request path. In order of leverage:
       registry's `required_permissions` list grants nothing. A dependency's
       `version_req` is a Cargo-style range, resolved to the highest listed
       version that isn't yanked.
+- [x] **A skill registry to install from.** Done (docs/adr/0027):
+      `RegistryStore` (`src/sandbox/marketplace_registry.rs`) keeps a registry
+      in a directory and publishes a version only if the publisher it names
+      signed the package, never replacing one; `marketplace_server::serve`
+      (feature `registry-server`) serves it read-only over the HTTP API
+      `MarketplaceClient` speaks. `vak registry` keeps and serves one, and
+      `vak skill package/search/install` packages and installs.
+      `tests/skill_marketplace.rs` and `cli/tests/registry.rs` publish, serve,
+      install and run a skill through it. Still missing: reviews and ratings,
+      publisher key rotation, and a hosted registry (the default
+      `registry_url` still answers nothing).
 - [x] **Gate high-risk actions on the neuro-symbolic reasoner.** Done
       (docs/adr/0025): a tool is high-risk when `policy.argument_limits` lists
       it, and `ArgumentLimitGuard` checks its arguments against the listed
