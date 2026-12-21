@@ -468,6 +468,7 @@ Multi-agent coordination and consensus mechanisms.
 | `A2AProtocol` | `a2a.rs` | Agent-to-Agent messaging with `AgentCard` discovery |
 | `QuadraticVoting` | `voting.rs` | Democratic voting with quadratic cost |
 | `ConsensusMechanism` | `consensus.rs` | Majority, unanimous, and weighted consensus |
+| `QuorumGuard`, `QuorumVote` | `quorum.rs` | Signed votes that approve one tool call, checked on `Kernel::execute`'s path (`policy.quorum`, ADR 0026) |
 | `SycophancyDetector` | `sycophancy.rs` | Groupthink and echo-chamber detection |
 | `ProtocolRouter` | `router.rs` | Topology selection based on task characteristics |
 | `SwarmMessages` | `messages.rs` | Message types for inter-agent communication |

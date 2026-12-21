@@ -66,7 +66,8 @@ each problem with file and line evidence.
 | Zero-knowledge proofs | Experimental | Feature `experimental-zk`. **Not a proof system**: any 64-character hex response verifies (finding V1). |
 | Memory tiers (working, episodic, semantic) | Standalone | Episodic tier is Merkle-chained. Vector search is a brute-force scan; the HNSW and IVF options are not implemented (finding M1). |
 | Sparse Merkle tree | Standalone | Fixed and tested ([ADR 0015](adr/0015-sparse-merkle-tree-derives-every-node-and-checks-proofs.md)), not on the request path. |
-| Swarm voting and consensus | Standalone | Unsigned single-round tally; not Byzantine fault tolerant (finding S1). Sycophancy detection measures vote entropy only (S2). |
+| Quorum approval for high-risk tools | On the call path, on `main` (unreleased) | `policy.quorum` lists voters' Ed25519 keys and the tools whose calls need their signed approval; `QuorumGuard` (feature `swarm`, assurance `checked`) runs a call once enough voters approved that exact call and spends their votes ([ADR 0026](adr/0026-high-risk-calls-can-wait-for-a-quorum-of-signed-votes.md)). |
+| Swarm voting and consensus | Standalone | Unsigned single-round tally; not Byzantine fault tolerant (finding S1). For signed approval of calls, use `policy.quorum`. Sycophancy detection measures vote entropy only (S2). |
 | A2A messaging | Standalone | An in-process message bus, not the A2A HTTP protocol; signatures are not set or checked (finding I2). |
 | `SecretScrubber` | Standalone | Feature `secret-scrubbing`, off by default. Redacts correctly, but nothing in the kernel calls it: tool calls and the audit log aren't scrubbed. |
 | S3 and multi-region audit archives | Works, tested against RustFS | Each flush stores one gzipped JSONL object, signed with AWS Signature V4, and keeps its buffer until every required region has it. `check_consistency` lists and reads every region back and compares entries by id and hash; it reads the whole archive, so it costs more as the archive grows. In active-passive and primary-only modes VAK writes only the primary, so the replicas show entries missing unless S3 replication copies them. Tested against AWS's signing examples, a local stand-in and RustFS in CI, not against AWS S3 itself (finding K12). |
@@ -89,8 +90,6 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
 ### Further out
 
 - A real zero-knowledge proof backend (for example arkworks or a zkVM).
-- Signed, multi-phase swarm consensus (`QuorumVote`), if multi-agent
-  orchestration through the kernel becomes a near-term use case.
 - MCP protocol `2026-07-28` (stateless core, header routing, OAuth).
 - Persistent tiles for the audit log, so it doesn't hold every entry in
   memory, and witness cosigning of tree heads.

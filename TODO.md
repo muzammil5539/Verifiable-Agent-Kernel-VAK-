@@ -241,12 +241,14 @@ request path. In order of leverage:
       `security.skills_path` there. `tests/shipped_skills.rs` packages, signs
       and runs all five through `Kernel::execute`, and CI's WASM job runs it.
 
-- [ ] **Swarm consensus is unreachable from the kernel.** Voting, consensus,
-      and sycophancy detection (`src/swarm/`) have no caller outside their own
-      tests or `src/integrations/`. Scope this only if multi-agent orchestration
-      through `Kernel` is actually a near-term use case — otherwise leave it
-      documented as a standalone library the way `lib_integration.rs` already
-      exposes other pieces.
+- [x] **Swarm consensus is unreachable from the kernel.** Done (ADR 0026):
+      `policy.quorum` names voters with Ed25519 keys and the tools whose calls
+      need their signed approval. `QuorumGuard` (feature `swarm`, `checked`)
+      passes a call once enough voters signed an approval of that exact call,
+      spends the approvals, and refuses it until then; votes go through
+      `Kernel::submit_quorum_vote` and are recorded in the audit log.
+      `tests/quorum.rs`. The rest of `src/swarm/` (quadratic voting,
+      `BftConsensus`, sycophancy detection) stays a standalone library.
 
 ---
 

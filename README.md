@@ -140,7 +140,7 @@ VAK is young. What ships in 0.4.0:
 | Information-flow labels | Opt-in |
 | PRM scoring, tree search, Z3 gateway | Heuristic or standalone: signals, not guarantees |
 | Zero-knowledge proofs | Experimental, behind `experimental-zk`. Not a sound proof system |
-| Swarm voting | Standalone, not Byzantine fault tolerant |
+| Swarm voting | Standalone, not Byzantine fault tolerant; signed quorum approval of calls is opt-in on `main` (`policy.quorum`) |
 
 The [status page](https://vak-docs-muzammil-ff21.vercel.app/status/) has the full list, the known limitations, what is on `main` but not released, and what is in development.
 

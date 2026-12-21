@@ -125,7 +125,8 @@
 //! | `reasoner` (PRM, ToT, prompt-injection) | Heuristic | LLM judge, value-guided search, regexes |
 //! | `reasoner::datalog` | Enforced, for the rules stated | An Ascent program over canonical paths, endpoints and commands; symlinks aren't resolved (ADR 0020) |
 //! | `reasoner::zk_proof` | Experimental | Not a sound proof system |
-//! | `swarm` consensus | Heuristic | Votes are unauthenticated |
+//! | `swarm` consensus | Heuristic | Votes are unauthenticated; off the call path |
+//! | `swarm::quorum` (`policy.quorum`) | Checked | Ed25519-signed votes on one call's digest, spent when the call passes (ADR 0026) |
 //! | Python bindings (`python`) | Enforced, for calls through the kernel | Tool calls, policy questions, skills and the audit log go through the Rust kernel (ADR 0011); the SDK's memory and voting are Python and not mediated |
 //!
 //! ## License
