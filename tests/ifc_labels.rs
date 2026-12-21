@@ -672,3 +672,157 @@ async fn the_label_config_is_read_from_a_config_file() {
     assert!(labels.is_external("send"));
     Kernel::new(config).await.expect("kernel builds");
 }
+
+fn retired(result: Result<ToolResponse, KernelError>) -> bool {
+    matches!(result, Err(KernelError::AgentSuspended { ref reason, .. }) if reason == "retired")
+}
+
+#[tokio::test]
+async fn a_retired_agent_frees_its_label_and_can_never_call_again() {
+    let f = fixture().await;
+    f.run("fetch").await.expect("fetch runs");
+    assert!(!f.context().await.is_trusted());
+
+    assert!(f.kernel.retire_agent(&f.agent).await);
+    assert!(f.kernel.is_retired(&f.agent).await);
+    assert!(
+        f.context().await.is_trusted(),
+        "the label is freed, so the kernel holds the lowest one"
+    );
+    assert!(!f.kernel.retire_agent(&f.agent).await, "already retired");
+
+    // Not a fresh, trusted start: every call is refused, in any session.
+    assert!(retired(f.run("send").await));
+    assert!(retired(
+        f.kernel
+            .execute(&f.agent, &SessionId::new(), call("fetch"))
+            .await
+    ));
+    let declared = Labeled::new(call("send"), Label::trusted());
+    assert!(matches!(
+        f.kernel
+            .execute_labeled(&f.agent, &f.session, declared)
+            .await,
+        Err(KernelError::AgentSuspended { .. })
+    ));
+    assert_eq!(f.sends.load(Ordering::SeqCst), 0);
+    assert!(f.context().await.is_trusted(), "refusals start no label");
+
+    let decision = f.kernel.evaluate_policy(&f.agent, &call("send")).await;
+    assert!(
+        matches!(&decision, PolicyDecision::Deny { violated_policies: Some(p), .. } if p == &vec!["kernel.admission".to_string()]),
+        "{decision:?}"
+    );
+
+    // Each refusal is recorded as a denial.
+    let entries = f.entries().await;
+    assert_eq!(
+        entries.len(),
+        5,
+        "fetch and its outcome, then three refusals"
+    );
+    assert!(entries[2..].iter().all(|e| e.decision.is_denied()));
+}
+
+#[tokio::test]
+async fn retiring_releases_the_agents_sessions_and_spares_other_agents() {
+    let f = fixture().await;
+    f.run("fetch").await.expect("fetch runs");
+    let other = AgentId::new();
+    f.kernel
+        .register_agent(AgentRecord::new(other, "other"))
+        .await
+        .expect("register");
+    let theirs = SessionId::new();
+    f.kernel
+        .execute(&other, &theirs, call("fetch"))
+        .await
+        .expect("fetch runs");
+
+    f.kernel.retire_agent(&f.agent).await;
+    assert!(
+        !f.kernel.end_session(&f.session).await,
+        "the retired agent's session was released"
+    );
+    f.kernel
+        .execute(&other, &f.session, call("crm"))
+        .await
+        .expect("another agent may take the released session");
+    assert!(f.kernel.end_session(&theirs).await, "theirs stays bound");
+    assert!(
+        !f.kernel
+            .context_label(&other)
+            .await
+            .expect("labels on")
+            .is_trusted(),
+        "the other agent keeps its label"
+    );
+}
+
+#[tokio::test]
+async fn an_agent_retired_during_a_call_gets_the_result_but_no_new_label() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (s, r) = (started.clone(), release.clone());
+    let slow = FunctionHandler::new("slow", move |req: &ToolRequest, _agent: &AgentId| {
+        let (s, r) = (s.clone(), r.clone());
+        let id = req.request_id;
+        Box::pin(async move {
+            s.notify_one();
+            r.notified().await;
+            Ok(ToolResponse::success(id, serde_json::json!("late"), 0))
+        }) as HandlerFuture
+    });
+    let dir = tempfile::tempdir().expect("tempdir");
+    let kernel = Kernel::builder(labelled_config(&dir))
+        .with_tool(slow)
+        .build()
+        .await
+        .expect("kernel builds");
+    let agent = AgentId::new();
+    kernel
+        .register_agent(AgentRecord::new(agent, "worker"))
+        .await
+        .expect("register");
+
+    let session = SessionId::new();
+    let (response, ()) = tokio::join!(kernel.execute(&agent, &session, call("slow")), async {
+        started.notified().await;
+        assert!(kernel.retire_agent(&agent).await);
+        release.notify_one();
+    });
+    assert!(response.expect("the admitted call finishes").success);
+    assert!(
+        kernel
+            .context_label(&agent)
+            .await
+            .expect("labels on")
+            .is_trusted(),
+        "the untrusted result didn't bring the label back"
+    );
+    assert!(retired(
+        kernel.execute(&agent, &session, call("slow")).await
+    ));
+}
+
+#[tokio::test]
+async fn retiring_works_with_labels_off() {
+    let permit_all = tempfile::NamedTempFile::new().expect("tempfile");
+    let rules = POLICY
+        .split("  - id: \"permit-tools\"")
+        .nth(1)
+        .expect("permit rule");
+    std::fs::write(
+        permit_all.path(),
+        format!("version: \"1.0\"\nrules:\n  - id: \"permit-tools\"{rules}"),
+    )
+    .expect("write policy");
+    let f = fixture_with(|config| {
+        config.policy.labels = Default::default();
+        config.policy.policy_paths = vec![permit_all.path().to_path_buf()];
+    })
+    .await;
+    f.run("crm").await.expect("crm runs");
+    assert!(f.kernel.retire_agent(&f.agent).await);
+    assert!(retired(f.run("crm").await));
+}

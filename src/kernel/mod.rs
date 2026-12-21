@@ -181,9 +181,10 @@ pub struct Kernel {
     sessions: Arc<RwLock<std::collections::HashMap<SessionId, AgentId>>>,
 
     /// Each agent's context label: the join of every result returned to it
-    /// and every label it declared (Labels stage, docs/adr/0014). Empty
-    /// unless `policy.labels.enabled`.
-    contexts: Arc<RwLock<std::collections::HashMap<AgentId, Label>>>,
+    /// and every label it declared (Labels stage, docs/adr/0014). No labels
+    /// unless `policy.labels.enabled`. Also the agents retired with
+    /// [`Kernel::retire_agent`], whose labels were freed.
+    contexts: Arc<RwLock<Contexts>>,
 
     /// Skill registry for WASM tools (Issue #6)
     /// WASM skills: the registry, the runtime and their limits.
@@ -615,7 +616,7 @@ impl KernelBuilder {
             agents,
             budget,
             sessions: Arc::new(RwLock::new(std::collections::HashMap::new())),
-            contexts: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            contexts: Arc::new(RwLock::new(Contexts::default())),
             #[cfg(feature = "wasm")]
             skills,
             policy,
@@ -625,6 +626,26 @@ impl KernelBuilder {
             quorum,
         })
     }
+}
+
+/// The agents' context labels, and the agents retired with
+/// [`Kernel::retire_agent`]. One lock, so a call can't raise the label of an
+/// agent that is being retired.
+#[derive(Debug, Default)]
+struct Contexts {
+    labels: std::collections::HashMap<AgentId, Label>,
+    retired: std::collections::HashSet<AgentId>,
+}
+
+/// The refusal of a call from a retired agent.
+fn retired_refusal(agent_id: &AgentId) -> (PolicyDecision, KernelError) {
+    (
+        deny(format!("Agent {agent_id} is retired"), "kernel.admission"),
+        KernelError::AgentSuspended {
+            agent_id: agent_id.to_string(),
+            reason: "retired".to_string(),
+        },
+    )
 }
 
 impl Kernel {
@@ -755,6 +776,42 @@ impl Kernel {
         self.sessions.write().await.remove(session_id).is_some()
     }
 
+    /// Retires an agent whose work is done: frees its context label and
+    /// releases its sessions, and refuses every later call it makes, from
+    /// [`Kernel::execute`] and [`Kernel::evaluate_policy`] alike. Returns
+    /// whether it was active until now.
+    ///
+    /// The label can only be freed if the agent can never call again: it
+    /// still holds whatever it read, so a fresh label would let it shed
+    /// what tainted it (docs/adr/0014). The kernel therefore keeps the
+    /// agent's ID, 16 bytes, in place of its label, for its own lifetime.
+    /// An embedder that mints an agent per task retires each when the task
+    /// ends. A call already past admission finishes, and the agent gets
+    /// its result.
+    ///
+    /// Retiring is in memory, like the labels: a restarted kernel starts
+    /// with neither.
+    pub async fn retire_agent(&self, agent_id: &AgentId) -> bool {
+        let newly = {
+            let mut contexts = self.contexts.write().await;
+            contexts.labels.remove(agent_id);
+            contexts.retired.insert(*agent_id)
+        };
+        self.sessions
+            .write()
+            .await
+            .retain(|_, bound| bound != agent_id);
+        if newly {
+            info!(agent_id = %agent_id, "Agent retired; its label was freed");
+        }
+        newly
+    }
+
+    /// Whether [`Kernel::retire_agent`] has retired this agent.
+    pub async fn is_retired(&self, agent_id: &AgentId) -> bool {
+        self.contexts.read().await.retired.contains(agent_id)
+    }
+
     /// The record the kernel uses for `agent_id`: the registered one, or an
     /// anonymous one if the agent isn't registered.
     async fn principal(&self, agent_id: &AgentId) -> Option<AgentRecord> {
@@ -797,6 +854,9 @@ impl Kernel {
                 violated_policies: Some(vec!["security.require_registered_agents".to_string()]),
             };
         };
+        if self.is_retired(agent_id).await {
+            return retired_refusal(agent_id).0;
+        }
         let label = self.context_label(agent_id).await;
         let mut policy_request = PolicyRequest::new(agent_id, request).with_principal(&principal);
         if let Some(label) = &label {
@@ -817,6 +877,7 @@ impl Kernel {
             self.contexts
                 .read()
                 .await
+                .labels
                 .get(agent_id)
                 .cloned()
                 .unwrap_or_default(),
@@ -1000,13 +1061,24 @@ impl Kernel {
         // context whatever the decision: the agent holds that data either
         // way.
         let tracking = self.config.policy.labels.enabled;
-        let args_label = if tracking {
+        let args_label = {
             let mut contexts = self.contexts.write().await;
-            let context = contexts.entry(*agent_id).or_default();
-            context.raise(declared);
-            context.clone()
-        } else {
-            declared.clone()
+            if contexts.retired.contains(agent_id) {
+                // Retired after admission: its label is gone, so it must not
+                // start a new one.
+                drop(contexts);
+                let (decision, error) = retired_refusal(agent_id);
+                self.record_rejection(agent_id, session_id, &request, decision)
+                    .await;
+                return Err(error);
+            }
+            if tracking {
+                let context = contexts.labels.entry(*agent_id).or_default();
+                context.raise(declared);
+                context.clone()
+            } else {
+                declared.clone()
+            }
         };
         let recorded = |entry: AuditEntry, label: &Label| {
             if tracking {
@@ -1172,12 +1244,16 @@ impl Kernel {
                 .join(&args_label),
         };
         if tracking {
-            self.contexts
-                .write()
-                .await
-                .entry(*agent_id)
-                .or_default()
-                .raise(&result_label);
+            let mut contexts = self.contexts.write().await;
+            // An agent retired while its tool ran gets the result, but can
+            // make no further call, so its label stays freed.
+            if !contexts.retired.contains(agent_id) {
+                contexts
+                    .labels
+                    .entry(*agent_id)
+                    .or_default()
+                    .raise(&result_label);
+            }
         }
 
         // Stage 7: Record the outcome, linked to the decision. The tool has
@@ -1247,6 +1323,10 @@ impl Kernel {
         session_id: &SessionId,
         request: &ToolRequest,
     ) -> Result<AgentRecord, (PolicyDecision, KernelError)> {
+        if self.contexts.read().await.retired.contains(agent_id) {
+            warn!(agent_id = %agent_id, "Retired agent refused");
+            return Err(retired_refusal(agent_id));
+        }
         let Some(principal) = self.principal(agent_id).await else {
             warn!(agent_id = %agent_id, "Unregistered agent refused");
             return Err((
