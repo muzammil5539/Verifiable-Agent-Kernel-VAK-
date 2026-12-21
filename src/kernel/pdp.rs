@@ -421,25 +421,39 @@ impl EnforcerPolicy {
     }
 }
 
-/// The policy context a YAML rule reads for a call labelled `label`
-/// (docs/adr/0014): `context.args_integrity` (`"trusted"` or
-/// `"untrusted"`), `context.args_public`, `context.args_readers` (only when
-/// not public) and `context.args_sources`.
+/// The policy context a YAML rule reads for a call whose arguments are
+/// labelled `label` (docs/adr/0014): `context.args_integrity` (`"trusted"`
+/// or `"untrusted"`), `context.args_public`, `context.args_readers` (only
+/// when not public) and `context.args_sources`; and, from the agent's own
+/// label `agent` (docs/adr/0029), the same as `context.agent_integrity`,
+/// `context.agent_public`, `context.agent_readers` and
+/// `context.agent_sources`.
 ///
 /// Without a label none of them is set. A condition that reads one then
 /// can't be evaluated: a forbid rule fires and a permit rule doesn't grant.
-fn labelled_context(context: PolicyContext, label: Option<&Label>) -> PolicyContext {
+fn labelled_context(
+    context: PolicyContext,
+    label: Option<&Label>,
+    agent: Option<&Label>,
+) -> PolicyContext {
+    let context = label_keys(context, "args", label);
+    label_keys(context, "agent", agent)
+}
+
+/// `label` as `{prefix}_integrity`, `{prefix}_public`, `{prefix}_readers`
+/// (only when not public) and `{prefix}_sources`.
+fn label_keys(context: PolicyContext, prefix: &str, label: Option<&Label>) -> PolicyContext {
     let Some(label) = label else {
         return context;
     };
     let sources: Vec<String> = label.sources.iter().map(ToString::to_string).collect();
     let mut context = context
-        .with_custom("args_integrity", label.integrity.as_str())
-        .with_custom("args_public", label.readers.is_public())
-        .with_custom("args_sources", sources);
+        .with_custom(format!("{prefix}_integrity"), label.integrity.as_str())
+        .with_custom(format!("{prefix}_public"), label.readers.is_public())
+        .with_custom(format!("{prefix}_sources"), sources);
     if let Readers::Only(readers) = &label.readers {
         context = context.with_custom(
-            "args_readers",
+            format!("{prefix}_readers"),
             readers.iter().cloned().collect::<Vec<String>>(),
         );
     }
@@ -475,7 +489,11 @@ impl PolicyDecisionPoint for EnforcerPolicy {
         }
 
         let action = PolicyAction::tool_execute();
-        let context = labelled_context(PolicyContext::new().with_current_time(), req.labels);
+        let context = labelled_context(
+            PolicyContext::new().with_current_time(),
+            req.labels,
+            req.agent_labels,
+        );
 
         match self
             .enforcer

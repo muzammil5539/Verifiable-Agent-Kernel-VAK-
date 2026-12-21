@@ -54,6 +54,13 @@ pub struct PolicyRequest<'a> {
     /// `None` means nothing is known about where the arguments came from:
     /// a rule that reads labels must not be satisfied by their absence.
     pub labels: Option<&'a Label>,
+    /// The agent's own context label (`docs/adr/0029`): what it has read
+    /// and declared, without the values its arguments refer to by handle.
+    /// It decided to make this call, so it says how far to trust that
+    /// choice; [`PolicyRequest::labels`] says what data flows. The two
+    /// differ only when the arguments carry handles (`docs/adr/0028`). Set
+    /// only when `policy.labels.enabled`.
+    pub agent_labels: Option<&'a Label>,
 }
 
 impl<'a> PolicyRequest<'a> {
@@ -66,6 +73,7 @@ impl<'a> PolicyRequest<'a> {
             principal: None,
             session_id: None,
             labels: None,
+            agent_labels: None,
         }
     }
 
@@ -87,6 +95,13 @@ impl<'a> PolicyRequest<'a> {
     #[must_use]
     pub fn with_labels(mut self, labels: &'a Label) -> Self {
         self.labels = Some(labels);
+        self
+    }
+
+    /// Attaches the agent's own context label.
+    #[must_use]
+    pub fn with_agent_labels(mut self, labels: &'a Label) -> Self {
+        self.agent_labels = Some(labels);
         self
     }
 }

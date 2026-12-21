@@ -1051,3 +1051,79 @@ async fn with_labels_off_nothing_is_held_and_handles_are_plain_data() {
     let echoed = f.run_with("echo", args.clone()).await.expect("echo runs");
     assert_eq!(echoed.result, Some(args));
 }
+
+/// A policy can read the agent's own label apart from its arguments'
+/// (ADR 0029): a rule on `context.agent_integrity` stops an agent that read
+/// untrusted data from choosing a call, while one that only passes an
+/// untrusted value along by handle is still clean.
+#[tokio::test]
+async fn a_policy_can_tell_the_agents_label_from_its_arguments() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("policy.yaml");
+    let rule = r#"
+  - id: "no-crm-for-tainted-agents"
+    effect: "forbid"
+    principal: "*"
+    action: "*"
+    resource: "Tool::\"crm\""
+    description: "An agent that read untrusted data may not choose to query the CRM"
+    conditions:
+      - "context.agent_integrity == \"untrusted\""
+"#;
+    let policy = POLICY.replacen("rules:\n", &format!("rules:{rule}"), 1);
+    std::fs::write(&path, policy).expect("write policy");
+    let f = fixture_with(|config| config.policy.policy_paths = vec![path.clone()]).await;
+
+    // The arguments are untrusted, but the agent chose the call itself.
+    let (page, _) = f.hold("fetch").await;
+    f.run_with("crm", serde_json::json!({"query": page}))
+        .await
+        .expect("a clean agent may pass an untrusted value along");
+
+    // Once it has read the page, its own choices are untrusted.
+    f.kernel
+        .read_handle(&f.agent, &handle_id(&page))
+        .await
+        .expect("read");
+    assert_eq!(
+        policy_id(
+            f.run_with("crm", serde_json::json!({"query": "numbers"}))
+                .await
+        ),
+        "no-crm-for-tainted-agents"
+    );
+}
+
+/// With labels off, a rule reading the agent's label can't be satisfied
+/// by its absence: a forbid on it fires.
+#[tokio::test]
+async fn an_agent_label_rule_fails_closed_with_labels_off() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("policy.yaml");
+    std::fs::write(
+        &path,
+        r#"
+version: "1.0"
+rules:
+  - id: "no-tainted-agents"
+    effect: "forbid"
+    principal: "*"
+    action: "*"
+    resource: "Tool::*"
+    conditions:
+      - "context.agent_integrity == \"untrusted\""
+  - id: "permit-tools"
+    effect: "permit"
+    principal: "Agent::*"
+    action: "Action::\"Tool::execute\""
+    resource: "Tool::*"
+"#,
+    )
+    .expect("write policy");
+    let f = fixture_with(|config| {
+        config.policy.policy_paths = vec![path.clone()];
+        config.policy.labels = Default::default();
+    })
+    .await;
+    assert_eq!(policy_id(f.run("send").await), "no-tainted-agents");
+}

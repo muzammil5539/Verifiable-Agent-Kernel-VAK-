@@ -877,7 +877,7 @@ impl Kernel {
         let label = self.context_label(agent_id).await;
         let mut policy_request = PolicyRequest::new(agent_id, request).with_principal(&principal);
         if let Some(label) = &label {
-            policy_request = policy_request.with_labels(label);
+            policy_request = policy_request.with_labels(label).with_agent_labels(label);
         }
         self.policy.decide(&policy_request).await
     }
@@ -1198,7 +1198,7 @@ impl Kernel {
         // stand for, whose labels join the arguments' label but not the
         // context: the agent hasn't seen them (docs/adr/0028).
         let tracking = self.config.policy.labels.enabled;
-        let args_label = {
+        let (agent_label, args_label) = {
             let mut guard = self.contexts.write().await;
             let contexts = &mut *guard;
             if contexts.retired.contains(agent_id) {
@@ -1240,12 +1240,11 @@ impl Kernel {
                     Ok(Label::default())
                 };
                 match resolved {
-                    Ok(handles) => contexts
-                        .labels
-                        .get(agent_id)
-                        .cloned()
-                        .unwrap_or_default()
-                        .join(&handles),
+                    Ok(handles) => {
+                        let agent = contexts.labels.get(agent_id).cloned().unwrap_or_default();
+                        let args = agent.join(&handles);
+                        (agent, args)
+                    }
                     Err((decision, error)) => {
                         drop(guard);
                         self.record_rejection(agent_id, session_id, &request, decision)
@@ -1254,7 +1253,7 @@ impl Kernel {
                     }
                 }
             } else {
-                declared.clone()
+                (declared.clone(), declared.clone())
             }
         };
         let recorded = |entry: AuditEntry, label: &Label| {
@@ -1269,7 +1268,9 @@ impl Kernel {
             .with_principal(&principal)
             .with_session(session_id);
         if tracking {
-            policy_request = policy_request.with_labels(&args_label);
+            policy_request = policy_request
+                .with_labels(&args_label)
+                .with_agent_labels(&agent_label);
         }
         let decision = self.policy.decide(&policy_request).await;
 
