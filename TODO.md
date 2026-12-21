@@ -151,7 +151,7 @@ request path. In order of leverage:
       and memory, JSONL and SQLite adapters. `AuditLogger` stays a standalone event
       log; it was not made the kernel's.
 
-- [ ] **Guard adapters for the constitution and the reasoner.** The Guard port
+- [x] **Guard adapters for the constitution and the reasoner.** The Guard port
       exists (ADR 0013), with no adapters. In order:
       1. [x] **`ConstitutionalEngine`, as an Enforced guard in the core**
          (ADR 0018): `ConstitutionGuard`, turned on by `policy.constitution`.
