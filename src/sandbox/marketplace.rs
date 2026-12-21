@@ -116,7 +116,7 @@ const MAX_COMPONENT_LEN: usize = 128;
 /// letters, digits, `.`, `-`, `_` or `+`, starting with a letter or digit.
 /// Nothing else can reach a URL or a path: no `/`, no `..` component, no
 /// query string.
-fn is_safe_component(value: &str) -> bool {
+pub(crate) fn is_safe_component(value: &str) -> bool {
     value.len() <= MAX_COMPONENT_LEN
         && value
             .chars()
@@ -319,7 +319,7 @@ pub struct Publisher {
 }
 
 /// Skill dependency
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillDependency {
     /// Dependency skill name
     pub name: String,
