@@ -198,6 +198,11 @@ pub struct Kernel {
 
     /// Host-side tool handlers registered by the embedder.
     tools: Arc<CustomHandlerRegistry>,
+
+    /// The voters and votes of `policy.quorum` (`docs/adr/0026`), shared
+    /// with its guard.
+    #[cfg(feature = "swarm")]
+    quorum: Option<Arc<crate::swarm::quorum::QuorumBook>>,
 }
 
 impl std::fmt::Debug for Kernel {
@@ -495,13 +500,38 @@ impl KernelBuilder {
 
         // Guards turned on by configuration run before any guard the
         // embedder added: the constitution first (ADR 0018), then the
-        // Datalog rules (ADR 0020), both enforced, then the heuristic
-        // prompt-injection detector (ADR 0019). See ADR 0021.
+        // Datalog rules (ADR 0020), both enforced, the argument limits
+        // (ADR 0025), the heuristic prompt-injection detector (ADR 0019),
+        // and last the quorum (ADR 0026), so a call another guard refuses
+        // doesn't spend its approvals. See ADR 0021.
         let mut configured: Vec<Arc<dyn Guard>> = Vec::new();
         if config.policy.constitution {
             configured.push(Arc::new(ConstitutionGuard::default_safety()));
         }
         configured.extend(Self::reasoner_guards(&config)?);
+        // Then the quorum of signed votes (ADR 0026).
+        #[cfg(feature = "swarm")]
+        let quorum = match &config.policy.quorum {
+            Some(path) => {
+                use crate::swarm::quorum::{QuorumBook, QuorumConfig, QuorumGuard};
+                let file = QuorumConfig::from_file(path).map_err(|message| {
+                    KernelError::InvalidConfiguration {
+                        message: format!("policy.quorum: {message}"),
+                    }
+                })?;
+                let book = Arc::new(QuorumBook::new(config.name.clone(), file));
+                configured.push(Arc::new(QuorumGuard::new(Arc::clone(&book))));
+                Some(book)
+            }
+            None => None,
+        };
+        // `KernelConfig::validate` has already refused this; a backstop.
+        #[cfg(not(feature = "swarm"))]
+        if config.policy.quorum.is_some() {
+            return Err(KernelError::InvalidConfiguration {
+                message: "policy.quorum needs the `swarm` feature".to_string(),
+            });
+        }
         let mut added = configured;
         added.extend(self.guards);
 
@@ -591,6 +621,8 @@ impl KernelBuilder {
             policy,
             guards,
             tools,
+            #[cfg(feature = "swarm")]
+            quorum,
         })
     }
 }
@@ -1313,6 +1345,93 @@ impl Kernel {
         self.record_refusal(entry).await;
     }
 
+    /// The digest voters sign to approve `agent_id` calling `request` on
+    /// this kernel, as hex, or `None` if `policy.quorum` doesn't cover the
+    /// tool. See [`crate::swarm::quorum::call_digest`].
+    #[cfg(feature = "swarm")]
+    #[must_use]
+    pub fn quorum_call_digest(&self, agent_id: &AgentId, request: &ToolRequest) -> Option<String> {
+        let book = self.quorum.as_ref()?;
+        book.config().tool_for(&request.tool_name)?;
+        Some(hex::encode(book.digest(agent_id, request)))
+    }
+
+    /// Takes a voter's signed vote on a call (`policy.quorum`,
+    /// `docs/adr/0026`), and returns the call's recorded votes.
+    ///
+    /// The vote is checked (a listed voter, signed within
+    /// `max_vote_age_secs` and not ahead of the kernel's clock, a signature
+    /// that verifies, not already spent) and recorded in the audit log
+    /// under the voter's id as action `quorum.vote`, with the signature, so
+    /// anyone with the voters' keys can check it later. It counts only once
+    /// recorded. A refused vote is recorded as refused.
+    ///
+    /// # Errors
+    ///
+    /// - `InvalidConfiguration` if `policy.quorum` isn't set
+    /// - `PolicyViolation` (policy `quorum.vote`) if the vote is refused
+    /// - `AuditUnavailable` if the vote can't be recorded; it doesn't count
+    #[cfg(feature = "swarm")]
+    pub async fn submit_quorum_vote(
+        &self,
+        vote: crate::swarm::quorum::QuorumVote,
+    ) -> Result<crate::swarm::quorum::QuorumTally, KernelError> {
+        const ACTION: &str = "quorum.vote";
+        let book = self
+            .quorum
+            .as_ref()
+            .ok_or_else(|| KernelError::InvalidConfiguration {
+                message: "policy.quorum isn't set, so this kernel takes no votes".to_string(),
+            })?;
+        let voter = vote.voter;
+        let no_session = SessionId::from_uuid(uuid::Uuid::nil());
+        let summary = serde_json::json!({
+            "call": vote.call,
+            "decision": vote.decision,
+            "issued_at": vote.issued_at,
+            "signature": vote.signature,
+        });
+        let now = crate::swarm::quorum::unix_now();
+        let refuse = |reason: String| {
+            let summary = summary.clone();
+            async move {
+                warn!(%voter, %reason, "Refused a quorum vote");
+                let entry = AuditEntry::new(
+                    voter,
+                    no_session,
+                    ACTION.to_string(),
+                    deny(format!("{reason} (vote: {summary})"), ACTION),
+                );
+                self.record_refusal(entry).await;
+                KernelError::PolicyViolation {
+                    policy_id: ACTION.to_string(),
+                    reason,
+                }
+            }
+        };
+        let verified = match book.verify(vote, now) {
+            Ok(verified) => verified,
+            Err(reason) => return Err(refuse(reason).await),
+        };
+        if let Err(reason) = book.hold(&verified, now) {
+            return Err(refuse(reason).await);
+        }
+        let entry = AuditEntry::new(
+            voter,
+            no_session,
+            ACTION.to_string(),
+            PolicyDecision::allow(summary.to_string()),
+        );
+        if let Err(e) = self.audit.append(entry).await {
+            book.release(&verified);
+            tracing::error!(error = %e, %voter, "Could not record a quorum vote - not counting it");
+            return Err(KernelError::AuditUnavailable {
+                message: e.to_string(),
+            });
+        }
+        Ok(book.confirm(&verified))
+    }
+
     /// Appends a refusal's entry, logging rather than returning a failure,
     /// as [`Self::record_rejection`] does.
     async fn record_refusal(&self, entry: AuditEntry) {
@@ -1355,7 +1474,7 @@ impl Kernel {
                 )),
                 GuardVerdict::Escalate { reason } => Some(deny(
                     format!(
-                        "Guard '{name}' asked for approval ({reason}), and no approval channel is configured"
+                        "Guard '{name}' asked for approval ({reason}); the kernel doesn't hold a call waiting for it, so the call is refused"
                     ),
                     &rule,
                 )),
