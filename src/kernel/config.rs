@@ -131,6 +131,7 @@ impl KernelConfig {
     ///   `policy.prompt_injection` is set in a build without the `reasoner`
     ///   feature, or `policy.prompt_injection` has a
     ///   threshold outside `0.0..=1.0` or a `max_input_length` of 0
+    /// - `policy.quorum` is set in a build without the `swarm` feature
     /// - a `policy.min_assurance` tool pattern is malformed, or requires
     ///   `experimental`
     /// - a `security.tool_memory_limit_bytes` tool pattern is malformed, or
@@ -193,6 +194,13 @@ impl KernelConfig {
                     ),
                 });
             }
+        }
+
+        if self.policy.quorum.is_some() && !cfg!(feature = "swarm") {
+            return Err(KernelError::InvalidConfiguration {
+                message: "policy.quorum is set, but this build of vak lacks the `swarm` feature"
+                    .to_string(),
+            });
         }
 
         if self.policy.format == PolicyFormat::Cedar && !cfg!(feature = "cedar") {
@@ -772,6 +780,20 @@ pub struct PolicyConfig {
     /// `docs/adr/0021`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_injection: Option<PromptInjectionSettings>,
+
+    /// A YAML or JSON file of voters (agents with Ed25519 public keys) and
+    /// the tools whose calls need their signed approval, checked by
+    /// `swarm::QuorumGuard` (assurance `checked`) after the reasoner guards.
+    /// A call to a listed tool runs only once enough of the tool's voters
+    /// have approved that exact call through `Kernel::submit_quorum_vote`;
+    /// the approvals are then spent. Until then the call is refused, and
+    /// rejections that put the rule out of reach deny it. Other tools are
+    /// left to the other guards. A file that can't be read or checks
+    /// nothing stops the kernel from building. Needs the `swarm` feature.
+    /// Unset (off) by default. This holds whatever `enabled` says. See
+    /// `docs/adr/0026`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quorum: Option<PathBuf>,
 }
 
 /// `policy.prompt_injection`: how the prompt-injection guard is set up.
@@ -875,6 +897,7 @@ impl Default for PolicyConfig {
             datalog: false,
             argument_limits: None,
             prompt_injection: None,
+            quorum: None,
         }
     }
 }
@@ -994,6 +1017,16 @@ mod tests {
         config.policy.argument_limits = Some(PathBuf::from("limits.yaml"));
         let err = config.validate().unwrap_err().to_string();
         assert!(err.contains("policy.argument_limits"), "{err}");
+    }
+
+    #[cfg(not(feature = "swarm"))]
+    #[test]
+    fn quorum_needs_the_swarm_feature() {
+        let mut config = KernelConfig::default();
+        config.policy.quorum = Some(PathBuf::from("quorum.yaml"));
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("policy.quorum"), "{err}");
+        assert!(err.contains("swarm"), "{err}");
     }
     use super::*;
 

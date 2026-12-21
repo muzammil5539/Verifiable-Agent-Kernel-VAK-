@@ -519,8 +519,8 @@ fn decode_signature(signature: &str) -> Result<Signature, String> {
     Ok(Signature::from_bytes(&bytes))
 }
 
-/// The votes the kernel holds for one call, after a vote was taken.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The recorded votes the kernel holds for one call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuorumTally {
     /// Current approvals, from any listed voter.
     pub approvals: usize,
@@ -549,6 +549,8 @@ struct HeldVote {
     decision: QuorumDecision,
     issued_at: u64,
     signature: [u8; 64],
+    /// Whether the kernel has recorded the vote; only recorded votes count.
+    recorded: bool,
 }
 
 #[derive(Debug, Default)]
@@ -638,8 +640,10 @@ impl QuorumBook {
         })
     }
 
-    /// Counts a checked vote at time `now`. A voter's newer vote on a call
-    /// replaces its older one.
+    /// Holds a checked vote at time `now`, without counting it yet: it
+    /// counts once [`Self::confirm`] is called, after the kernel has
+    /// recorded it, and is dropped by [`Self::release`] if it can't be. A
+    /// voter's newer vote on a call replaces its older one.
     ///
     /// # Errors
     ///
@@ -647,7 +651,7 @@ impl QuorumBook {
     /// signature was already spent on a call, the voter has a vote on the
     /// call signed at the same time or later, or the kernel already holds
     /// [`MAX_PENDING_VOTES`] votes.
-    pub fn insert(&self, verified: &VerifiedVote, now: u64) -> Result<QuorumTally, String> {
+    pub fn hold(&self, verified: &VerifiedVote, now: u64) -> Result<(), String> {
         let vote = &verified.vote;
         if now.saturating_sub(vote.issued_at) > self.config.max_vote_age_secs {
             return Err(format!(
@@ -677,16 +681,48 @@ impl QuorumBook {
                 "the kernel already holds {MAX_PENDING_VOTES} votes waiting for their calls"
             ));
         }
-        let votes = state.pending.entry(verified.call).or_default();
-        votes.insert(
+        state.pending.entry(verified.call).or_default().insert(
             vote.voter,
             HeldVote {
                 decision: vote.decision,
                 issued_at: vote.issued_at,
                 signature: verified.signature,
+                recorded: false,
             },
         );
-        Ok(tally(votes.values()))
+        Ok(())
+    }
+
+    /// Lets a held vote count, and returns the call's votes. Does nothing
+    /// if a later vote from the same voter has replaced it.
+    pub fn confirm(&self, verified: &VerifiedVote) -> QuorumTally {
+        let mut state = self.lock();
+        let Some(votes) = state.pending.get_mut(&verified.call) else {
+            return QuorumTally::default();
+        };
+        if let Some(held) = votes.get_mut(&verified.vote.voter) {
+            if held.signature == verified.signature {
+                held.recorded = true;
+            }
+        }
+        tally(votes.values())
+    }
+
+    /// Drops a held vote that couldn't be recorded. Does nothing if a later
+    /// vote from the same voter has replaced it.
+    pub fn release(&self, verified: &VerifiedVote) {
+        let mut state = self.lock();
+        if let Some(votes) = state.pending.get_mut(&verified.call) {
+            if votes
+                .get(&verified.vote.voter)
+                .is_some_and(|held| held.signature == verified.signature)
+            {
+                votes.remove(&verified.vote.voter);
+            }
+            if votes.is_empty() {
+                state.pending.remove(&verified.call);
+            }
+        }
     }
 
     /// The votes held for the call with digest `call`.
@@ -731,7 +767,7 @@ impl QuorumBook {
                 let mut approvals = Vec::new();
                 let mut rejections = 0;
                 for (voter, held) in votes {
-                    if !entry.voters.contains(voter) {
+                    if !held.recorded || !entry.voters.contains(voter) {
                         continue;
                     }
                     match held.decision {
@@ -772,11 +808,8 @@ impl QuorumBook {
 }
 
 fn tally<'a>(votes: impl Iterator<Item = &'a HeldVote>) -> QuorumTally {
-    let mut out = QuorumTally {
-        approvals: 0,
-        rejections: 0,
-    };
-    for held in votes {
+    let mut out = QuorumTally::default();
+    for held in votes.filter(|held| held.recorded) {
         match held.decision {
             QuorumDecision::Approve => out.approvals += 1,
             QuorumDecision::Reject => out.rejections += 1,
@@ -864,7 +897,8 @@ mod tests {
         let call = book.digest(&agent(9), req);
         let v = QuorumVote::sign(&key(n), agent(n), &call, decision, at);
         let verified = book.verify(v, at)?;
-        book.insert(&verified, at)
+        book.hold(&verified, at)?;
+        Ok(book.confirm(&verified))
     }
 
     #[test]
@@ -1045,12 +1079,13 @@ mod tests {
         let req = request(5);
         let call = book.digest(&agent(9), &req);
         let signed = QuorumVote::sign(&key(1), agent(1), &call, QuorumDecision::Approve, now);
-        book.insert(&book.verify(signed.clone(), now).unwrap(), now)
-            .unwrap();
+        let verified = book.verify(signed.clone(), now).unwrap();
+        book.hold(&verified, now).unwrap();
+        book.confirm(&verified);
         assert_eq!(book.decide(&agent(9), &req, now), GuardVerdict::Pass);
         let again = book.verify(signed, now + 1).unwrap();
         assert!(book
-            .insert(&again, now + 1)
+            .hold(&again, now + 1)
             .unwrap_err()
             .contains("already used"));
 
@@ -1138,6 +1173,29 @@ mod tests {
             GuardVerdict::Escalate { .. }
         ));
         vote(&book, 2, &req, QuorumDecision::Approve, now).unwrap();
+        assert_eq!(book.decide(&agent(9), &req, now), GuardVerdict::Pass);
+    }
+
+    #[test]
+    fn a_vote_counts_only_once_recorded() {
+        let book = QuorumBook::new(
+            "k",
+            QuorumConfig::from_yaml(&file("{ at_least: 1 }")).unwrap(),
+        );
+        let now = 6_000_000;
+        let req = request(4);
+        let call = book.digest(&agent(9), &req);
+        let signed = QuorumVote::sign(&key(1), agent(1), &call, QuorumDecision::Approve, now);
+        let verified = book.verify(signed, now).unwrap();
+        book.hold(&verified, now).unwrap();
+        assert!(matches!(
+            book.decide(&agent(9), &req, now),
+            GuardVerdict::Escalate { .. }
+        ));
+        book.release(&verified);
+        assert_eq!(book.tally(&call, now), QuorumTally::default());
+        book.hold(&verified, now).unwrap();
+        assert_eq!(book.confirm(&verified).approvals, 1);
         assert_eq!(book.decide(&agent(9), &req, now), GuardVerdict::Pass);
     }
 
