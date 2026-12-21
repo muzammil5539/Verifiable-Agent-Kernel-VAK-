@@ -113,5 +113,5 @@ Unit tests live in `#[cfg(test)] mod tests` next to the code; integration tests 
 The VAK Cloud waitlist uses a Neon Postgres database named `VAK`, created through Vercel Storage. Agent tooling for it is checked in: `.mcp.json` adds Neon's hosted MCP server (`https://mcp.neon.tech/mcp`, signs in with OAuth on first use) and `.claude/skills/` holds Neon's `neon` and `neon-postgres` skills (pinned in `skills-lock.json`; refresh with `neon skills update`). The Neon CLI is the npm package `neon`.
 
 - Auth is the maintainer's: an OAuth sign-in, or `NEON_API_KEY` set as an environment secret. Never paste keys or connection strings into chat, commits or logs.
-- Connection strings live in Vercel env vars or a local `.env` (git-ignored). Don't commit them.
+- Connection strings live in Vercel env vars (the waitlist function in `site/waitlist/db.js` reads `VAK_DATABASE_URL`, falling back to `DATABASE_URL`/`POSTGRES_URL`) or a local `.env` (git-ignored). Don't commit them.
 - The Rust crate doesn't depend on Neon; don't add `neon.ts` or Neon npm packages to the repo root.
