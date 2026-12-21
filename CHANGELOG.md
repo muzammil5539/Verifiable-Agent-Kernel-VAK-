@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- wasmtime 51.0.2 (was 51.0.1) fixes RUSTSEC-2026-0691, 0692 and 0693, three sandbox bugs published on December 17 that can let a guest abort the host or, under the Winch compiler, corrupt host memory. VAK uses Cranelift by default, but the minimum version in `Cargo.toml` now asks for the fixed release.
 - MCP: the agent is bound to the server instead of taken from each tool call. Before, a client could send a new `agent_id` to get a fresh budget, drop its information-flow label and split its audit trail. `vak mcp` takes `--agent NAME` (default `anonymous`), and `create_vak_mcp_server_for_agent` does the same in the library. A call that sends a different `agent_id` is refused before policy or a skill sees it; naming the bound agent, by name or UUID, still works. `agent_id` is gone from the tools' input schemas.
 
 ### Changed
