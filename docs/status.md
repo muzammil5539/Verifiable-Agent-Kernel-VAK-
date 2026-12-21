@@ -79,9 +79,9 @@ each problem with file and line evidence.
 The next work, in rough priority order. Each item is open in `TODO.md`.
 
 1. **Information-flow labels, the rest of the design.** Value handles so
-   arguments can carry their own labels, an AgentDojo benchmark harness, and
-   freeing an agent's label when it ends. The Python SDK already declares and
-   reads labels.
+   arguments can carry their own labels, and an AgentDojo benchmark harness.
+   The Python SDK already declares and reads labels, and
+   `Kernel::retire_agent` frees a finished agent's label.
 2. **Limits set by guards or policy.** A guard can refuse a call but can't
    tighten its limits yet.
 3. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).

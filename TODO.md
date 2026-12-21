@@ -206,8 +206,10 @@ request path. In order of leverage:
       4. ~~**MCP agent identity.**~~ Done: the agent is bound to the server
          (`create_vak_mcp_server_for_agent`, `vak mcp --agent`), and a call
          that names another agent is refused.
-      5. **Labels are never forgotten.** Each agent's label lives as long as the
-         kernel; an embedder that mints an agent per task keeps one per task.
+      5. ~~**Labels are never forgotten.**~~ Done: `Kernel::retire_agent` frees
+         an agent's label and sessions and refuses its later calls, keeping
+         only its ID. The Python SDK retires an agent it unregisters or
+         replaces.
 - [x] **S3 archives (finding K12).** Done: `S3AuditBackend` and
       `MultiRegionS3Backend` sign each PutObject with AWS Signature V4
       (`src/audit/sigv4.rs`), keep entries buffered until a region stores

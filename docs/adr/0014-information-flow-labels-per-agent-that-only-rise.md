@@ -176,7 +176,11 @@ them. This is the same rule as ADR 0013's floors that could never apply.
   - **For precision.** It needs value handles, a later slice.
 - **Memory.** One label per agent that has made a call, kept as long as the kernel.
   Agents aren't unregistered from the kernel, so a long-running embedder that mints an
-  agent per task keeps one small label per task.
+  agent per task keeps one small label per task. *Since revised:*
+  `Kernel::retire_agent` frees an agent's label and sessions and refuses every later
+  call it makes, so it can't shed the label by starting over. The kernel keeps the
+  agent's ID, 16 bytes, in place of the label. The Python SDK retires an agent when it
+  is unregistered or replaced.
 - **Breaking:** `AuditEntry` gains a public field. Code that builds one with a struct
   literal, rather than `AuditEntry::new`, needs `label: None`.
 - **Breaking:** `PolicyConfig` gains the public field `labels`. A struct literal needs
