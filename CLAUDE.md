@@ -61,7 +61,7 @@ Building the Python SDK locally uses `maturin` (`pip install -e ./python` or `ma
 
 ## Architecture (essentials)
 
-Features: the trusted core (`kernel`, `policy`, `audit`, `secrets`, `lib_integration`) is always built. `wasm` (sandbox, skills) and `memory` (with `llm`) are on by default; `reasoner`, `experimental-zk`, `swarm`, `integrations`, `dashboard`, `legacy-tools`, `cedar`, `cedar-analysis` and `python` are off. `full` is everything but `python`. Code in the core must not import a feature-gated module; gate the importing code instead.
+Features: the trusted core (`kernel`, `policy`, `audit`, `secrets`, `lib_integration`) is always built. `wasm` (sandbox, skills) and `memory` (with `llm`) are on by default; `reasoner`, `experimental-zk`, `swarm`, `integrations`, `dashboard`, `legacy-tools`, `cedar`, `cedar-analysis`, `registry-server` (serves a skill registry over HTTP) and `python` are off. `full` is everything but `python`. Code in the core must not import a feature-gated module; gate the importing code instead.
 
 VAK is a Cargo workspace: the root crate (`vak`) plus WASM skill crates under `.github/skills/*` (`calculator`, `crypto-hasher`, `json-validator`, `text-analyzer`, `regex-matcher`) as workspace members. Build skills with `cargo build -p <skill> --target wasm32-unknown-unknown --release`.
 
@@ -75,7 +75,7 @@ Core modules under `src/`:
 | `policy/` | ABAC engine — Cedar-style YAML rules, hot-reload via `arc-swap`, conflict analysis; real Cedar (`policy::cedar`, feature `cedar`, `policy.format: cedar`; schema and ported policies in `policies/cedar/`, ADR 0008); SymCC proofs of policy-set properties and checked reloads (`policy::cedar::analysis`, feature `cedar-analysis`, ADR 0009) |
 | `audit/` | RFC 9162 transparency log behind the kernel's `AuditLog` port (adapters in `kernel/audit_log.rs`: memory, JSONL, SQLite; the one audit path, ADR 0007); standalone hash-chained `AuditLogger`, Ed25519 signing, flight recorder (shadow mode), replay, S3/multi-region backends (uploads not implemented; they fail closed, finding K12) |
 | `memory/` | Three-tier memory: working (hot) / episodic (warm, Merkle chain via `rs_merkle`) / semantic (cold, knowledge graph + vector store); time-travel rollback by hash |
-| `sandbox/` | WASM execution (Wasmtime 51.x), fuel metering, epoch-based preemption, pooling allocator, skill registry/marketplace, verified publishers |
+| `sandbox/` | WASM execution (Wasmtime 51.x), fuel metering, epoch-based preemption, pooling allocator, skill registry/marketplace (a registry store and, with `registry-server`, its HTTP server), verified publishers |
 | `reasoner/` | PRM scoring, Datalog safety rules (an Ascent program, and its enforced guard, ADR 0020), Z3 SMT verification, MCTS tree-of-thoughts, a ZK proof sketch (`experimental-zk`, not sound), prompt-injection detection (and its heuristic guard, ADR 0019), PRM fine-tuning toolkit |
 | `llm/` | Provider-agnostic `LlmProvider` trait; LiteLLM client, mock provider for tests |
 | `swarm/` | Multi-agent A2A protocol, quadratic voting, consensus, sycophancy detection |
