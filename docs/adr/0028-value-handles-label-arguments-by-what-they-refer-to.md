@@ -72,9 +72,9 @@ alone and can pass a rule on `context.args_integrity`, while `send(to: ..., body
 - **Memory.** Held values live in the kernel's memory until released or the agent
   is retired, within the per-agent limits above. They don't survive a restart, as
   labels don't.
-- **Not yet in the policy languages.** A policy sees one label for the arguments.
-  It can't yet tell the agent's context label (which tool it chose) from the
-  arguments' (what data flows), or one argument's label from another's. The Python
+- **In the policy languages.** A policy sees one label for the arguments, and,
+  since ADR 0029, the agent's context label (which tool it chose) apart from it.
+  It can't tell one argument's label from another's. The Python
   SDK (`execute_tool(..., hold=True)`, `read_handle`, `release_handle`) and the MCP
   server (`execute_skill` with `"hold": true`, and the `read_handle` and
   `release_handle` tools) hold values too.

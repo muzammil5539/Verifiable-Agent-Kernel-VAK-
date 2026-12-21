@@ -215,7 +215,8 @@ attribute can't quietly match.
 | Field | Value |
 |---|---|
 | `timestamp` | The time of the call, in Unix seconds. |
-| `args_integrity`, `args_public`, `args_sources`, `args_readers` | Only with labels on: the agent's current label. See [labels](#information-flow-labels). |
+| `args_integrity`, `args_public`, `args_sources`, `args_readers` | Only with labels on: the label of the call's arguments. See [labels](#information-flow-labels). |
+| `agent_integrity`, `agent_public`, `agent_sources`, `agent_readers` | Only with labels on: the agent's own label, without the values it passes by handle. |
 
 YAML rules can't read a tool's arguments. To decide on them, for example to cap
 a payment amount, use Cedar.
@@ -340,6 +341,25 @@ them can't be evaluated and fails closed. Cedar policies read labels when
 their schema declares them
 ([ADR 0014](adr/0014-information-flow-labels-per-agent-that-only-rise.md),
 [ADR 0016](adr/0016-cedar-policies-read-labels-when-the-schema-declares-them.md)).
+
+An agent can pass a result along without reading it, by handle
+([ADR 0028](adr/0028-value-handles-label-arguments-by-what-they-refer-to.md)).
+The arguments' label (`args_*`) then includes the value, but the agent's own
+label doesn't. `agent_*` reads the agent's own label, so a rule can refuse a
+call that an agent who read untrusted data chose, while letting a clean agent
+move the same data. In Cedar, declare `agent_labels: Labels` beside `labels`
+in every action's context
+([ADR 0029](adr/0029-policies-read-the-agents-own-label-apart-from-its-arguments.md)):
+
+```yaml
+- id: "no-crm-for-tainted-agents"
+  effect: "forbid"
+  principal: "*"
+  action: "*"
+  resource: "Tool::\"crm\""
+  conditions:
+    - "context.agent_integrity == \"untrusted\""
+```
 
 Labels are still being built out; [Status](status.md#in-development) lists
 what's left.

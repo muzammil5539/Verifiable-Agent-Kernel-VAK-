@@ -79,11 +79,11 @@ each problem with file and line evidence.
 The next work, in rough priority order. Each item is open in `TODO.md`.
 
 1. **Information-flow labels, the rest of the design.** An AgentDojo
-   benchmark harness, and a policy that can tell the agent's own label from
-   its arguments'. `Kernel::execute_held` already holds a result and labels
+   benchmark harness. `Kernel::execute_held` already holds a result and labels
    each call by the values it refers to (ADR 0028), from Rust, from Python
-   with `execute_tool(..., hold=True)` and over MCP with `"hold": true`, and
-   `Kernel::retire_agent` frees a finished agent's label.
+   with `execute_tool(..., hold=True)` and over MCP with `"hold": true`;
+   policies can tell the agent's own label from its arguments' (ADR 0029);
+   and `Kernel::retire_agent` frees a finished agent's label.
 2. **Replace `chrono`.** It is flagged unmaintained (RUSTSEC-2026-0543).
    `cedar-policy` still depends on it, and VAK's public types use
    `chrono::DateTime`, so the switch is a breaking change for a later release.
