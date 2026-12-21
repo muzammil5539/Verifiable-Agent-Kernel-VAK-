@@ -16,7 +16,10 @@
 //!
 //! With `policy.labels.enabled` (docs/adr/0016), the context also carries
 //! `labels`, the information-flow label of the call's arguments, and the tool
-//! carries `external`. A schema declares both, required, or neither.
+//! carries `external`. A schema declares both, required, or neither. A
+//! schema that takes labels may also declare `agent_labels` in every
+//! action's context, required: the agent's own label, without the values
+//! its arguments refer to by handle (docs/adr/0029).
 //!
 //! The schema is the contract for all of it. A policy that doesn't validate
 //! against the schema fails the load; a request that doesn't match it is
@@ -155,6 +158,9 @@ pub struct CedarRequest<'a> {
     pub labels: Option<&'a Label>,
     /// The tool is in `policy.labels.external`. Supplied only with `labels`.
     pub external: bool,
+    /// The agent's own context label (docs/adr/0029). Supplied as
+    /// `context.agent_labels` when the schema declares it.
+    pub agent_labels: Option<&'a Label>,
 }
 
 /// How Cedar decided a call.
@@ -211,6 +217,8 @@ pub struct CedarPolicySet {
     /// The schema declares `context.labels` and `Tool.external`, so every
     /// call must carry them (docs/adr/0016).
     labelled: bool,
+    /// The schema also declares `context.agent_labels` (docs/adr/0029).
+    agent_labelled: bool,
 }
 
 impl CedarPolicySet {
@@ -346,8 +354,9 @@ impl CedarPolicySet {
             ids,
             memory_limits,
             labelled: false,
+            agent_labelled: false,
         };
-        set.labelled = set.check_contract(schema_source)?;
+        (set.labelled, set.agent_labelled) = set.check_contract(schema_source)?;
         Ok(set)
     }
 
@@ -367,6 +376,13 @@ impl CedarPolicySet {
     #[must_use]
     pub fn takes_labels(&self) -> bool {
         self.labelled
+    }
+
+    /// Whether the schema also declares `context.agent_labels`, the agent's
+    /// own label (docs/adr/0029).
+    #[must_use]
+    pub fn takes_agent_labels(&self) -> bool {
+        self.agent_labelled
     }
 
     /// Decides one call.
@@ -424,10 +440,13 @@ impl CedarPolicySet {
 
     /// The Cedar request and entities for a call, checked against the schema.
     fn build(&self, call: &CedarRequest<'_>) -> Result<(Request, Entities), String> {
+        // The agent's label goes only to a schema that declares it. One that
+        // does and gets none fails the schema check, and the call is denied.
+        let agent = call.agent_labels.filter(|_| self.agent_labelled);
         if self.tool_actions.contains(call.tool) {
-            self.build_as(call, call.tool, call.arguments.clone())
+            self.build_as(call, call.tool, call.arguments.clone(), agent)
         } else {
-            self.build_as(call, CALL_ACTION, json!({}))
+            self.build_as(call, CALL_ACTION, json!({}), agent)
         }
     }
 
@@ -436,9 +455,10 @@ impl CedarPolicySet {
         call: &CedarRequest<'_>,
         action_name: &str,
         arguments: Value,
+        agent: Option<&Label>,
     ) -> Result<(Request, Entities), String> {
         let action = uid("Action", action_name)?;
-        let context = self.context(&action, call, arguments, call.labels)?;
+        let context = self.context(&action, call, arguments, call.labels, agent)?;
         let entities = self.entities(call, call.labels.map(|_| call.external))?;
         let principal = uid("Agent", call.agent_id)?;
         let resource = uid("Tool", call.tool)?;
@@ -447,17 +467,22 @@ impl CedarPolicySet {
         Ok((request, entities))
     }
 
-    /// The context of a call to `action`, with `labels` if given.
+    /// The context of a call to `action`, with `labels` and the agent's
+    /// label if given.
     fn context(
         &self,
         action: &EntityUid,
         call: &CedarRequest<'_>,
         arguments: Value,
         labels: Option<&Label>,
+        agent: Option<&Label>,
     ) -> Result<Context, String> {
         let mut context = json!({ "session": call.session, "arguments": arguments });
         if let (Some(label), Some(map)) = (labels, context.as_object_mut()) {
             map.insert("labels".to_string(), label_json(label));
+            if let Some(agent) = agent {
+                map.insert("agent_labels".to_string(), label_json(agent));
+            }
         }
         Context::from_json_value(context, Some((&self.schema, action))).map_err(|e| {
             format!(
@@ -515,7 +540,8 @@ impl CedarPolicySet {
     }
 
     /// Checks that the schema accepts a generic call with what the kernel
-    /// supplies, and returns whether that includes labels.
+    /// supplies, and returns whether that includes labels and the agent's
+    /// labels.
     ///
     /// A schema takes labels if every action that applies to requests
     /// declares `context.labels` and `Tool` declares `external`, all
@@ -527,13 +553,23 @@ impl CedarPolicySet {
     ///   labels.
     /// - **Partial declarations.** Labels on some actions and not others
     ///   can't be supplied whole.
-    fn check_contract(&self, schema_text: &str) -> Result<bool, CedarPolicyError> {
+    ///
+    /// `context.agent_labels` (docs/adr/0029) follows the same rule: on
+    /// every action, required, or on none; and only with labels.
+    fn check_contract(&self, schema_text: &str) -> Result<(bool, bool), CedarPolicyError> {
         let declared = label_declarations(schema_text).map_err(CedarPolicyError::Contract)?;
         let mut optional: Vec<String> = declared
             .actions
             .iter()
             .filter(|(_, labels)| *labels == Some(false))
             .map(|(action, _)| format!("context.labels of {action}"))
+            .chain(
+                declared
+                    .agent_actions
+                    .iter()
+                    .filter(|(_, labels)| *labels == Some(false))
+                    .map(|(action, _)| format!("context.agent_labels of {action}")),
+            )
             .collect();
         if declared.external == Some(false) {
             optional.push("Tool.external".to_string());
@@ -573,6 +609,30 @@ impl CedarPolicySet {
             }
         };
 
+        let agent_with = declared
+            .agent_actions
+            .iter()
+            .filter(|(_, labels)| labels.is_some())
+            .count();
+        let agent_labelled = match agent_with {
+            0 => false,
+            n if n == declared.agent_actions.len() && labelled => true,
+            _ if !labelled => {
+                return Err(CedarPolicyError::Contract(
+                    "context.agent_labels is declared without context.labels and \
+                     Tool.external; declare it only with them (docs/adr/0029)"
+                        .to_string(),
+                ))
+            }
+            _ => {
+                return Err(CedarPolicyError::Contract(
+                    "context.agent_labels is declared only in part; declare it on every \
+                     action, or on none (docs/adr/0029)"
+                        .to_string(),
+                ))
+            }
+        };
+
         let attributes = HashMap::new();
         let arguments = json!({});
         let label = Label::trusted();
@@ -588,9 +648,10 @@ impl CedarPolicySet {
             arguments: &arguments,
             labels: labelled.then_some(&label),
             external: false,
+            agent_labels: agent_labelled.then_some(&label),
         };
-        self.build_as(&probe, CALL_ACTION, json!({}))
-            .map(|_| labelled)
+        self.build_as(&probe, CALL_ACTION, json!({}), probe.agent_labels)
+            .map(|_| (labelled, agent_labelled))
             .map_err(CedarPolicyError::Contract)
     }
 }
@@ -600,6 +661,8 @@ impl CedarPolicySet {
 /// the same for `Tool.external`.
 struct LabelDeclarations {
     actions: Vec<(String, Option<bool>)>,
+    /// The same for `agent_labels` (docs/adr/0029).
+    agent_actions: Vec<(String, Option<bool>)>,
     external: Option<bool>,
 }
 
@@ -619,11 +682,13 @@ fn label_declarations(schema_text: &str) -> Result<LabelDeclarations, String> {
         // what's missing.
         return Ok(LabelDeclarations {
             actions: Vec::new(),
+            agent_actions: Vec::new(),
             external: None,
         });
     };
 
     let mut actions = Vec::new();
+    let mut agent_actions = Vec::new();
     if let Some(declared) = namespace.get("actions").and_then(Value::as_object) {
         for (name, action) in declared {
             let applies = action.get("appliesTo");
@@ -635,16 +700,21 @@ fn label_declarations(schema_text: &str) -> Result<LabelDeclarations, String> {
                 // An action group: no request is ever made for it.
                 continue;
             }
-            let labels = match applies.and_then(|a| a.get("context")) {
-                None => None,
+            let (labels, agent_labels) = match applies.and_then(|a| a.get("context")) {
+                None => (None, None),
                 Some(context) => {
                     let record = resolve_record(namespace, context).ok_or_else(|| {
                         format!("can't resolve the context type of action \"{name}\"")
                     })?;
-                    attribute(record, "labels")
+                    (
+                        attribute(record, "labels"),
+                        attribute(record, "agent_labels"),
+                    )
                 }
             };
-            actions.push((format!("Vak::Action::\"{name}\""), labels));
+            let action = format!("Vak::Action::\"{name}\"");
+            agent_actions.push((action.clone(), agent_labels));
+            actions.push((action, labels));
         }
     }
 
@@ -660,7 +730,11 @@ fn label_declarations(schema_text: &str) -> Result<LabelDeclarations, String> {
         },
     };
 
-    Ok(LabelDeclarations { actions, external })
+    Ok(LabelDeclarations {
+        actions,
+        agent_actions,
+        external,
+    })
 }
 
 /// `ty` as a record type, following references to the namespace's common
@@ -821,6 +895,7 @@ mod tests {
         arguments: Value,
         labels: Option<Label>,
         external: bool,
+        agent_labels: Option<Label>,
     }
 
     impl Call {
@@ -833,6 +908,7 @@ mod tests {
                 arguments: json!({}),
                 labels: None,
                 external: false,
+                agent_labels: None,
             }
         }
 
@@ -849,6 +925,7 @@ mod tests {
                 arguments: &self.arguments,
                 labels: self.labels.as_ref(),
                 external: self.external,
+                agent_labels: self.agent_labels.as_ref(),
             })
         }
     }
@@ -960,6 +1037,77 @@ mod tests {
             Call::to("fetch").decide(&policies),
             CedarDecision::Error { .. }
         ));
+    }
+
+    /// LABELS_SCHEMA with `agent_labels` on both actions (docs/adr/0029).
+    fn agent_labels_schema() -> String {
+        let schema = LABELS_SCHEMA
+            .replacen(
+                "arguments: {}, labels: Labels }",
+                "arguments: {}, labels: Labels, agent_labels: Labels }",
+                1,
+            )
+            .replacen(
+                "      labels: Labels,\n    },",
+                "      labels: Labels,\n      agent_labels: Labels,\n    },",
+                1,
+            );
+        assert_eq!(schema.matches("agent_labels: Labels").count(), 2);
+        schema
+    }
+
+    #[test]
+    fn test_a_schema_may_take_the_agents_own_label() {
+        let schema = agent_labels_schema();
+        let policies = set(
+            &schema,
+            r#"@id("allow") permit (principal, action, resource);
+@id("no-external-call-by-untrusted-agents")
+forbid (principal, action, resource)
+when { resource.external && context.agent_labels.integrity == "untrusted" };"#,
+        );
+        assert!(policies.takes_labels());
+        assert!(policies.takes_agent_labels());
+        assert!(!set(LABELS_SCHEMA, LABELS_POLICIES).takes_agent_labels());
+
+        let call = |args: &str, agent: Option<&str>| Call {
+            labels: Some(labelled(args, None)),
+            agent_labels: agent.map(|a| labelled(a, None)),
+            external: true,
+            ..Call::to("fetch")
+        };
+        // Untrusted arguments held behind a handle don't taint the agent.
+        assert!(call("untrusted", Some("trusted"))
+            .decide(&policies)
+            .is_allowed());
+        assert_eq!(
+            call("trusted", Some("untrusted")).decide(&policies),
+            CedarDecision::Forbid {
+                policies: vec!["no-external-call-by-untrusted-agents".to_string()]
+            }
+        );
+        // Without the agent's label the call doesn't match the schema.
+        assert!(matches!(
+            call("trusted", None).decide(&policies),
+            CedarDecision::Error { .. }
+        ));
+    }
+
+    #[test]
+    fn test_the_agents_label_is_declared_whole_or_not_at_all() {
+        let schema = agent_labels_schema();
+        let optional = schema.replacen("agent_labels: Labels }", "agent_labels?: Labels }", 1);
+        assert_ne!(optional, schema);
+        assert!(contract_error(&optional).contains("optional"));
+
+        let one_action = schema.replacen(", agent_labels: Labels }", " }", 1);
+        assert!(contract_error(&one_action).contains("only in part"));
+
+        let without_labels = LABELS_SCHEMA
+            .replace("labels: Labels", "agent_labels: Labels")
+            .replace("external: Bool,", "");
+        let message = contract_error(&without_labels);
+        assert!(message.contains("without context.labels"), "{message}");
     }
 
     #[test]

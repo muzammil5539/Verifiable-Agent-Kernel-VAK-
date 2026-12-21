@@ -719,6 +719,7 @@ impl PolicyDecisionPoint for CedarPolicy {
             arguments: &req.request.parameters,
             labels,
             external: self.labels.as_ref().is_some_and(|l| l.is_external(tool)),
+            agent_labels: labels.and(req.agent_labels),
         });
 
         match decision {
