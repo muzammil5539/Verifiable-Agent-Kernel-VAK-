@@ -160,7 +160,7 @@ run time, verified the same way.
 ## Installing from a registry
 
 `vak::sandbox::marketplace::MarketplaceClient` installs skills from a remote
-registry (unreleased). With `verify_signatures`, the default, it installs a
+registry. With `verify_signatures`, the default, it installs a
 version only if the registry serves its signed manifest at
 `/skills/{name}/versions/{version}/manifest`, as `make skills` packages it, and
 a key in `trusted_keys` signed it over the binary it downloaded. List the same
@@ -183,6 +183,44 @@ Skills land in `installed/<name>/` beside the cache directory (here
 `/opt/vak/installed`), so point `security.skills_path` there. A verified skill
 gets the permissions its publisher signed; the registry's own permission list
 grants nothing.
+
+From the command line, `vak skill install` does the same:
+
+```bash
+vak skill install --registry-url http://127.0.0.1:7878 calculator \
+  --trusted-key <publisher public key, hex>     # or -c vak.yaml for its trusted_skill_keys
+```
+
+It installs the latest version unless you name one, with the skills it depends
+on, into `.vak/installed` (change it with `--dir`). A skill whose signature
+doesn't check out against a key you trust is refused with exit 5.
+
+## Running a registry
+
+**Unreleased.** A registry is a directory, kept with `vak registry` and served
+read-only with `vak registry serve` (Cargo feature `registry-server`, on in the
+`vak` command). It takes a version only if the publisher it's published under
+signed it, and never replaces one. See ADR 0027.
+
+```bash
+vak keygen publisher.key > publisher.pub
+vak skill package skill.yaml.in calculator.wasm --key publisher.key   # target/skills/calculator/
+
+vak registry init ./registry
+vak registry add-publisher --registry ./registry acme "$(cat publisher.pub)"
+vak registry publish --registry ./registry --publisher acme \
+  --tag math --license MIT --depends textlib@^1.2 target/skills/calculator
+vak registry serve --registry ./registry          # http://127.0.0.1:7878
+```
+
+`vak registry yank` takes a version out of installs and dependency ranges
+without deleting it (`unyank` puts it back), and `vak registry check` re-checks
+every stored module against its hash and signature (exit 5 on a problem).
+
+The server speaks plain HTTP. To serve beyond your machine, put it behind a TLS
+proxy. It has no accounts: publishing happens on the machine that holds the
+directory. Reviews and ratings aren't kept, so search sorts by relevance, downloads, name
+or date, never by rating.
 
 ## Calling a skill
 

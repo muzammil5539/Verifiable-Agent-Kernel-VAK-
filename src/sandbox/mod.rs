@@ -21,6 +21,9 @@ pub mod epoch_config;
 pub mod epoch_ticker;
 pub mod host_funcs;
 pub mod marketplace;
+pub mod marketplace_registry;
+#[cfg(feature = "registry-server")]
+pub mod marketplace_server;
 pub mod packaging;
 pub mod pooling;
 #[cfg(feature = "reasoner")]

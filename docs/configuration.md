@@ -99,6 +99,7 @@ made at every start.
 | `datalog` | `false` | Turn on the Datalog safety guard. Needs the `reasoner` feature. |
 | `argument_limits` | unset | A YAML or JSON file of per-tool argument limits, checked by the argument-limits guard. Needs `reasoner`. A file that can't load stops the kernel from building. |
 | `prompt_injection` | unset | Turn on the prompt-injection guard, with these settings. Needs `reasoner`. |
+| `quorum` | unset | A YAML or JSON file of voters and the tools whose calls need their signed approval, checked by the quorum guard. Needs `swarm`. A file that can't load stops the kernel from building. |
 | `labels` | off | Information-flow labels: `enabled`, `sources`, `external`. |
 | `enable_caching`, `cache_ttl_seconds` | | Not used by the kernel. |
 
@@ -127,6 +128,31 @@ tools:
     constraints:
       - { name: amount_cap, type: BETWEEN, field: amount, min: 1, max: 9999 }
       - { name: known_currency, type: IN, field: currency, values: [USD, EUR] }
+```
+
+### `policy.quorum`
+
+The file lists voters, each an agent id with a hex Ed25519 public key, and the
+tools whose calls need their approval. A call to a listed tool runs only once
+enough of its voters have signed an approval of that exact call (same kernel,
+agent, tool and arguments), sent with `Kernel::submit_quorum_vote`. The
+approvals are then spent. Until then the call is refused, and its reason gives
+the digest to sign; rejections that put the rule out of reach deny it. A pass
+counts as `checked`. See [ADR 0026](adr/0026-high-risk-calls-can-wait-for-a-quorum-of-signed-votes.md).
+
+```yaml
+version: "1.0"
+max_vote_age_secs: 600      # how long a vote counts; at most 86400
+voters:
+  0190a7c4-0000-7000-8000-000000000001: 3b6a27bc...   # hex Ed25519 public key
+  0190a7c4-0000-7000-8000-000000000002: 8a88e3dd...
+  0190a7c4-0000-7000-8000-000000000003: d75a9801...
+tools:
+  - tool: "payment:*"
+    rule: majority          # supermajority, unanimous, bft, or { at_least: 2 }
+  - tool: delete_database
+    voters: [0190a7c4-0000-7000-8000-000000000001, 0190a7c4-0000-7000-8000-000000000002]
+    rule: unanimous
 ```
 
 ## `resources`

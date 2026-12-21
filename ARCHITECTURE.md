@@ -364,6 +364,8 @@ Isolated execution environment using Wasmtime 51.x, compiled with Cranelift only
 | `AsyncHostFunctions` | `async_host.rs` | Async host function support |
 | `ReasoningHost` | `reasoning_host.rs` | Safety-check host functions |
 | `SkillMarketplace` | `marketplace.rs` | Skill discovery and distribution |
+| `RegistryStore` | `marketplace_registry.rs` | A registry on disk: publishes only packages their publisher signed (ADR 0027) |
+| `serve` | `marketplace_server.rs` | Serves a `RegistryStore` read-only over HTTP (feature `registry-server`) |
 
 **Default resource limits:**
 
@@ -468,6 +470,7 @@ Multi-agent coordination and consensus mechanisms.
 | `A2AProtocol` | `a2a.rs` | Agent-to-Agent messaging with `AgentCard` discovery |
 | `QuadraticVoting` | `voting.rs` | Democratic voting with quadratic cost |
 | `ConsensusMechanism` | `consensus.rs` | Majority, unanimous, and weighted consensus |
+| `QuorumGuard`, `QuorumVote` | `quorum.rs` | Signed votes that approve one tool call, checked on `Kernel::execute`'s path (`policy.quorum`, ADR 0026) |
 | `SycophancyDetector` | `sycophancy.rs` | Groupthink and echo-chamber detection |
 | `ProtocolRouter` | `router.rs` | Topology selection based on task characteristics |
 | `SwarmMessages` | `messages.rs` | Message types for inter-agent communication |
@@ -825,7 +828,9 @@ VAK/
 │   │   ├── pooling.rs            # Memory pool allocator
 │   │   ├── registry.rs           # Skill registry
 │   │   ├── host_funcs.rs         # Host function bridge
-│   │   └── marketplace.rs        # Skill marketplace
+│   │   ├── marketplace.rs        # Skill marketplace client
+│   │   ├── marketplace_registry.rs # Registry store
+│   │   └── marketplace_server.rs # Registry HTTP server
 │   ├── reasoner/                 # Neuro-symbolic reasoning
 │   │   ├── prm.rs                # Process Reward Model
 │   │   ├── datalog.rs            # Datalog safety engine

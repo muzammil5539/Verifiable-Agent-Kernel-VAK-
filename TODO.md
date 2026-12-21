@@ -223,6 +223,17 @@ request path. In order of leverage:
       registry's `required_permissions` list grants nothing. A dependency's
       `version_req` is a Cargo-style range, resolved to the highest listed
       version that isn't yanked.
+- [x] **A skill registry to install from.** Done (docs/adr/0027):
+      `RegistryStore` (`src/sandbox/marketplace_registry.rs`) keeps a registry
+      in a directory and publishes a version only if the publisher it names
+      signed the package, never replacing one; `marketplace_server::serve`
+      (feature `registry-server`) serves it read-only over the HTTP API
+      `MarketplaceClient` speaks. `vak registry` keeps and serves one, and
+      `vak skill package/search/install` packages and installs.
+      `tests/skill_marketplace.rs` and `cli/tests/registry.rs` publish, serve,
+      install and run a skill through it. Still missing: reviews and ratings,
+      publisher key rotation, and a hosted registry (the default
+      `registry_url` still answers nothing).
 - [x] **Gate high-risk actions on the neuro-symbolic reasoner.** Done
       (docs/adr/0025): a tool is high-risk when `policy.argument_limits` lists
       it, and `ArgumentLimitGuard` checks its arguments against the listed
@@ -241,12 +252,14 @@ request path. In order of leverage:
       `security.skills_path` there. `tests/shipped_skills.rs` packages, signs
       and runs all five through `Kernel::execute`, and CI's WASM job runs it.
 
-- [ ] **Swarm consensus is unreachable from the kernel.** Voting, consensus,
-      and sycophancy detection (`src/swarm/`) have no caller outside their own
-      tests or `src/integrations/`. Scope this only if multi-agent orchestration
-      through `Kernel` is actually a near-term use case — otherwise leave it
-      documented as a standalone library the way `lib_integration.rs` already
-      exposes other pieces.
+- [x] **Swarm consensus is unreachable from the kernel.** Done (ADR 0026):
+      `policy.quorum` names voters with Ed25519 keys and the tools whose calls
+      need their signed approval. `QuorumGuard` (feature `swarm`, `checked`)
+      passes a call once enough voters signed an approval of that exact call,
+      spends the approvals, and refuses it until then; votes go through
+      `Kernel::submit_quorum_vote` and are recorded in the audit log.
+      `tests/quorum.rs`. The rest of `src/swarm/` (quadratic voting,
+      `BftConsensus`, sycophancy detection) stays a standalone library.
 
 ---
 

@@ -25,6 +25,9 @@ use vak::kernel::types::{AuditReceipt, KernelError, PolicyDecision};
 use vak::kernel::{AuditLog, FileAuditLog, Kernel, SqliteAuditLog};
 use vak::prelude::{AgentId, SessionId, ToolRequest};
 
+#[cfg(feature = "registry")]
+mod registry;
+
 const EXIT_ERROR: u8 = 1;
 const EXIT_REFUSED: u8 = 3;
 const EXIT_TOOL_FAILED: u8 = 4;
@@ -80,6 +83,18 @@ enum Command {
     Receipt {
         #[command(subcommand)]
         command: ReceiptCommand,
+    },
+    /// Keep a skill registry and serve it (docs/adr/0026).
+    #[cfg(feature = "registry")]
+    Registry {
+        #[command(subcommand)]
+        command: registry::RegistryCommand,
+    },
+    /// Package skills, and find and install them from a registry.
+    #[cfg(feature = "registry")]
+    Skill {
+        #[command(subcommand)]
+        command: registry::SkillCommand,
     },
     /// Serve the kernel's MCP server over stdio. Every `execute_skill` call
     /// goes through `Kernel::execute`.
@@ -212,6 +227,10 @@ async fn main() -> ExitCode {
                 public_key,
             } => receipt_verify(&receipt, &log, &public_key).await,
         },
+        #[cfg(feature = "registry")]
+        Command::Registry { command } => registry::registry(command).await,
+        #[cfg(feature = "registry")]
+        Command::Skill { command } => registry::skill(command).await,
         #[cfg(feature = "mcp")]
         Command::Mcp { config, key, agent } => mcp(config.as_deref(), key.as_deref(), &agent).await,
     };

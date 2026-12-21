@@ -39,6 +39,11 @@ The refused call is in the log too: every decision is recorded before anything r
 | `vak audit head --log LOG --key KEY` | Signs the log's current tree head, to publish it |
 | `vak receipt verify FILE --log LOG --public-key HEX` | Checks that the receipt's head is signed by that key and both its entries are in the log under that head |
 | `vak mcp` | Serves the kernel's MCP server over stdio |
+| `vak skill package TEMPLATE MODULE --key KEY` | Packages and signs a skill: writes `OUT/NAME/skill.yaml` and `NAME.wasm` with the module's SHA-256 |
+| `vak skill search --registry-url URL [QUERY]` | Searches a skill registry |
+| `vak skill install --registry-url URL NAME [VERSION] --trusted-key HEX` | Installs a skill and its dependencies into `.vak/installed`, only if a trusted key signed each one |
+| `vak registry init/add-publisher/publish/yank/unyank/check --registry DIR` | Keeps a skill registry on disk. `publish` takes only a package signed by its named publisher |
+| `vak registry serve --registry DIR --listen ADDR` | Serves that registry read-only over HTTP (default `127.0.0.1:7878`) |
 
 `check`, `run` and `mcp` take `-c FILE` for a kernel config (YAML or JSON). Without one, the defaults apply (deny by default, with the built-in tools allowed), with `VAK_*` environment variables over them, such as `VAK_AUDIT__LOG_PATH`. `run` and `mcp` take `--key FILE` for the audit signing key. Without it the key is new on every start, so receipts can't be checked against a key you already trust.
 
@@ -51,7 +56,7 @@ The refused call is in the log too: every decision is recorded before anything r
 | 2 | Bad command line |
 | 3 | The call was refused by policy or a guard |
 | 4 | The call was allowed, ran, and the tool reported failure |
-| 5 | A log or receipt failed verification |
+| 5 | A log, receipt, skill signature or registry check failed verification |
 
 ## Use it from an MCP client
 

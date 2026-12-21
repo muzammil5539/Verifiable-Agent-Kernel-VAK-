@@ -58,7 +58,7 @@ rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 # in: Cranelift, never Winch, and no component model, GC, threads or stack
 # switching (docs/adr/0010). 49.0.2 is patched against every advisory in
 # finding K11; it needs Rust 1.96. Wasmtime 51 (RUSTSEC-2026-0633 to 0648) needs 1.97.
-wasmtime = { version = "51.0.1", default-features = false, features = [
+wasmtime = { version = "51.0.2", default-features = false, features = [
     "cranelift",
     "runtime",
     "std",
@@ -91,6 +91,11 @@ arc-swap = "1.7"
 
 # HTTP client (using rustls for TLS to avoid system OpenSSL dependency)
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+# The skill registry server (feature registry-server). Already in the tree
+# through reqwest.
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 
 # Streaming
 futures = "0.3"
@@ -174,6 +179,9 @@ chrono.workspace = true
 config.workspace = true
 serde-saphyr.workspace = true
 reqwest.workspace = true
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
 futures.workspace = true
 glob.workspace = true
 regex.workspace = true
@@ -225,6 +233,8 @@ cedar = ["dep:cedar-policy"]
 # Proves properties of whole Cedar policy sets with SymCC (docs/adr/0009).
 # Checks need the cvc5 1.3.1 solver at run time (`CVC5` or `cvc5` on PATH).
 cedar-analysis = ["cedar", "dep:cedar-policy-symcc"]
+# Serves a skill registry over HTTP for MarketplaceClient (docs/adr/0026).
+registry-server = ["wasm", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 # Python bindings (PyO3); built by maturin.
 python = ["dep:pyo3"]
 # Everything except the Python bindings. CI builds and tests with this.
@@ -241,6 +251,7 @@ full = [
     "legacy-tools",
     "cedar",
     "cedar-analysis",
+    "registry-server",
 ]
 
 [dev-dependencies]

@@ -358,12 +358,16 @@ The built-in guards are turned on in configuration
 | `policy.datalog: true` | Datalog safety rules | Needs the `reasoner` feature. |
 | `policy.argument_limits: limits.yaml` | Argument limits | Per-tool limits on a call's arguments, checked in Rust ([ADR 0025](adr/0025-high-risk-calls-are-checked-against-argument-limits-in-rust.md)). Needs `reasoner`. |
 | `policy.prompt_injection: {...}` | Prompt-injection detector | Needs `reasoner`. A regex heuristic, not a guarantee. |
+| `policy.quorum: quorum.yaml` | Quorum of signed votes | A listed tool's call runs only once enough voters signed an approval of it ([ADR 0026](adr/0026-high-risk-calls-can-wait-for-a-quorum-of-signed-votes.md)). Needs `swarm`. |
 
 `policy.min_assurance` can require that a tool's calls pass a guard of a
 given strength
 ([ADR 0013](adr/0013-guards-narrow-allowed-calls-and-policy-can-require-their-assurance.md)).
-Two built-in guards can pass a call: the argument-limits guard passes one that
-meets every limit for its tool, which meets a `checked` floor, and the Datalog
+Three built-in guards can pass a call: the argument-limits guard passes one that
+meets every limit for its tool, and the quorum guard one that enough voters
+signed an approval of
+([ADR 0026](adr/0026-high-risk-calls-can-wait-for-a-quorum-of-signed-votes.md)),
+both of which meet a `checked` floor; and the Datalog
 guard passes one whose targets a permit covers, which meets `enforced`
 ([ADR 0022](adr/0022-the-datalog-guard-passes-what-a-permit-covers.md)). The
 constitution and prompt-injection guards never pass. For anything else, a
