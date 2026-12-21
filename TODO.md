@@ -152,7 +152,7 @@ request path. In order of leverage:
       log; it was not made the kernel's.
 
 - [x] **Guard adapters for the constitution and the reasoner.** The Guard port
-      exists (ADR 0013), with no adapters. In order:
+      (ADR 0013) has three adapters, built in this order:
       1. [x] **`ConstitutionalEngine`, as an Enforced guard in the core**
          (ADR 0018): `ConstitutionGuard`, turned on by `policy.constitution`.
          It abstains, never passes; evaluates `PrePolicy`, `PreExecution` and
