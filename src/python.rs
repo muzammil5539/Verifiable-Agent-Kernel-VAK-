@@ -723,8 +723,7 @@ impl PyKernel {
     fn shutdown(&mut self) {
         self.initialized = false;
         for agent in self.agents.drain().map(|(_, agent)| agent) {
-            self.runtime
-                .block_on(self.kernel.end_session(&agent.session));
+            self.runtime.block_on(self.kernel.retire_agent(&agent.id));
         }
     }
 
@@ -734,7 +733,8 @@ impl PyKernel {
     /// `allowed_tools`, if not empty, limits the agent to those tools;
     /// `role` and `attributes` become attributes policy can read
     /// (`principal.role`, `principal.<key>`). Re-registering an agent
-    /// replaces it.
+    /// replaces it: the old one is retired, and the new one starts with no
+    /// label.
     fn register_agent(
         &mut self,
         agent_id: &str,
@@ -775,20 +775,20 @@ impl PyKernel {
             .block_on(self.kernel.register_agent(record))
             .map_err(|e| PyRuntimeError::new_err(format!("The kernel refused the agent: {e}")))?;
         if let Some(old) = self.agents.insert(agent_id.to_string(), native) {
-            self.runtime.block_on(self.kernel.end_session(&old.session));
+            self.runtime.block_on(self.kernel.retire_agent(&old.id));
         }
         Ok(())
     }
 
-    /// Unregister an agent
+    /// Unregister an agent. The kernel retires it ([`Kernel::retire_agent`]),
+    /// freeing its label and session.
     fn unregister_agent(&mut self, agent_id: &str) -> PyResult<()> {
         self.ensure_initialized()?;
         let agent = self
             .agents
             .remove(agent_id)
             .ok_or_else(|| PyValueError::new_err(format!("Agent not found: {agent_id}")))?;
-        self.runtime
-            .block_on(self.kernel.end_session(&agent.session));
+        self.runtime.block_on(self.kernel.retire_agent(&agent.id));
         Ok(())
     }
 
