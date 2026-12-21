@@ -47,6 +47,11 @@
 //! - **What a result gets.** The tool's source label from
 //!   `policy.labels.sources`, joined with the label of its arguments. A
 //!   tool's output can depend on its input.
+//! - **Value handles.** [`Kernel::execute_held`](super::Kernel::execute_held)
+//!   keeps a result in the kernel and gives the agent a handle,
+//!   `{"$vak_handle": id}`, without raising its label. A handle in a later
+//!   call's arguments is replaced by its value, and labels those arguments
+//!   with the value's label (docs/adr/0028).
 //! - **Unlisted tools are untrusted.** A tool with no source label is
 //!   untrusted, unless it is a built-in. Built-ins compute only from their
 //!   arguments, and their results carry their arguments' label. Readers

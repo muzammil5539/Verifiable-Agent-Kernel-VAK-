@@ -283,7 +283,13 @@ level** once implemented.
     label would fail open there.
   - **One label per call.** The kernel can't see which value an argument came from,
     so a call's arguments get the whole context label. Policies read it as
-    `context.args_*`. A separate `context.integrity` waits for value handles.
+    `context.args_*`.
+  - **Value handles (ADR 0028).** `Kernel::execute_held` keeps a result in the
+    kernel and returns `{"$vak_handle": id}` without raising the context. A handle
+    in a later call's arguments is replaced by its value, and the arguments' label
+    is the context joined with the values they refer to, so only the calls that
+    move untrusted data are labelled untrusted. Policies still see one label; a
+    separate `context.integrity` for the context alone is not built.
   - **Declared labels only raise.** An agent declares them with
     `Kernel::execute_labeled` and `Labeled<T>`, or from Python with
     `execute_tool(..., label=...)`, which also returns the result's label.
@@ -567,7 +573,7 @@ let proof = kernel.prove_audit_inclusion(0).await?;  // anyone can verify
 | Datalog | Heuristic (exact strings) | **Enforced** on Ascent, as a guard (ADR 0020) that passes permitted calls (ADR 0022) and joins a plan's steps (ADR 0023) | permits from configuration |
 | PRM / ToT | Heuristic (LLM judge) | Heuristic (documented) | trained PRM + calibration |
 | Prompt-injection | Heuristic (regex) | Heuristic, as a guard that never passes (ADR 0019) | IFC labels: Enforced |
-| IFC labels | none | **Enforced for propagation inside the kernel (2d)**, per agent; only as good as the framework's declared labels and agent identities | value handles for per-argument precision |
+| IFC labels | none | **Enforced for propagation inside the kernel (2d)**, per agent; only as good as the framework's declared labels and agent identities | value handles in Python and MCP; a policy can't yet tell the context's label from the arguments' |
 | ZK proofs | unsound | unsound (documented, not default) | zkVM research track |
 | Swarm consensus | unauthenticated tally | unchanged | signed `QuorumVote` |
 
@@ -652,7 +658,9 @@ phase's exit criterion.
 - [x] Cedar policies read labels (ADR 0016): `context.labels` and `Tool.external`,
       declared whole or not at all; SymCC proves the example's information-flow
       properties.
-- The AgentDojo harness as a benchmark, and value handles for per-argument labels.
+- [x] Value handles (ADR 0028): `execute_held`, `read_handle`, `release_handle`; a
+      call is labelled by the held values it refers to. Not yet in Python or MCP.
+- The AgentDojo harness as a benchmark.
 - [x] Slice 2c (ADR 0013): the `Guard` port with assurance levels. `Kernel::execute`
       runs each guard added with `KernelBuilder::with_guard` on calls the policy
       allowed. A deny or an escalation from any guard refuses the call, as does a

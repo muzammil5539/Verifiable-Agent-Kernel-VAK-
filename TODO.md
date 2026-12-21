@@ -198,10 +198,12 @@ request path. In order of leverage:
          `execute_tool(..., label=...)` declares one and `ToolResponse.label`
          is the result's, and `PolicyConfig(labels=LabelConfig(...))` turns
          labels on from the SDK.
-      2. **Value handles,** in the manner of CaMeL or FIDES variables. The kernel
-         would keep a result and hand the agent a reference, so arguments can be
-         labelled more precisely than the whole context. Then `context.integrity`
-         and `context.args_integrity` become different labels.
+      2. ~~**Value handles.**~~ Done in Rust (ADR 0028): `Kernel::execute_held`
+         keeps a result and returns `{"$vak_handle": id}`; a handle in a later
+         call's arguments is resolved, and labels them with the agent's context
+         joined with the values they refer to. `read_handle` and
+         `release_handle`. Still to do: the Python SDK and the MCP gateway,
+         and a separate `context.integrity` for policies.
       3. **The AgentDojo harness** (Phase 2's exit criterion).
       4. ~~**MCP agent identity.**~~ Done: the agent is bound to the server
          (`create_vak_mcp_server_for_agent`, `vak mcp --agent`), and a call
