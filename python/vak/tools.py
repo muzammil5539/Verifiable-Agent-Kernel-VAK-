@@ -68,6 +68,9 @@ class ToolResponse:
             can be proven against.
         label: The result's information-flow label, with labels on:
             ``integrity``, ``readers`` and ``sources``. None with labels off.
+        handle: With ``hold=True``, the id of the handle the kernel holds the
+            result under (ADR 0028); ``result`` is then the handle itself.
+            None otherwise.
     """
     request_id: str
     success: bool
@@ -78,6 +81,7 @@ class ToolResponse:
     audit_trail: list[str] = field(default_factory=list)
     receipt: dict[str, Any] | None = None
     label: dict[str, Any] | None = None
+    handle: str | None = None
 
     def unwrap(self) -> Any:
         """

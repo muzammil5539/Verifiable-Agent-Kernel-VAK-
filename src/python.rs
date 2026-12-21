@@ -242,6 +242,23 @@ impl PyAuditEntry {
 /// `readers` and `sources`. A part left out is the lowest: trusted, public,
 /// from nowhere.
 #[cfg(feature = "python")]
+/// A handle's id, from the id itself or from `{"$vak_handle": id}`.
+fn handle_from_py(handle: &Bound<'_, PyAny>) -> PyResult<String> {
+    if let Ok(id) = handle.extract::<String>() {
+        return Ok(id);
+    }
+    if let Ok(dict) = handle.cast::<PyDict>() {
+        let value = py_to_json(dict.as_any().clone())?;
+        if let Some(id) = crate::kernel::ifc::handle_id(&value) {
+            return Ok(id);
+        }
+    }
+    Err(PyValueError::new_err(format!(
+        "not a handle: expected its id or {{\"{}\": id}}",
+        crate::kernel::ifc::HANDLE_KEY
+    )))
+}
+
 fn label_from_py(label: Bound<'_, PyDict>) -> PyResult<Label> {
     let serde_json::Value::Object(mut parts) = py_to_json(label.into_any())? else {
         return Err(PyValueError::new_err("a label must be a dict"));
@@ -841,6 +858,14 @@ impl PyKernel {
     /// as `"tool:browser"`). The result's `label` is the same shape. With
     /// labels off, the result's `label` is `None`.
     ///
+    /// With `hold=True` the call goes through [`Kernel::execute_held`]
+    /// (docs/adr/0028): the kernel keeps a successful result and `result` is
+    /// a handle, `{"$vak_handle": "h-..."}`, also given as `handle`. The
+    /// agent's label doesn't rise until it reads the value with
+    /// `read_handle`. Pass the handle anywhere in a later call's `params` and
+    /// the kernel puts the value there before the tool runs, labelling the
+    /// call by it. Without `hold`, `handle` is `None`.
+    ///
     /// # Errors
     ///
     /// Nothing runs, and the call raises:
@@ -848,11 +873,12 @@ impl PyKernel {
     ///   policy refuses it;
     /// - `ValueError` if the agent isn't registered, if `memory_limit` is
     ///   below the memory the kernel gives every skill, if `label` isn't a
-    ///   label, or if a label is declared while labels are off;
+    ///   label, or if a label is declared or `hold` asked for while labels
+    ///   are off;
     /// - `RuntimeError` if the kernel refuses it for any other reason, such
     ///   as an unknown tool.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (tool_id, agent_id, action, params, timeout_ms, memory_limit, label=None))]
+    #[pyo3(signature = (tool_id, agent_id, action, params, timeout_ms, memory_limit, label=None, hold=false))]
     fn execute_tool<'py>(
         &self,
         py: Python<'py>,
@@ -863,10 +889,16 @@ impl PyKernel {
         timeout_ms: u64,
         memory_limit: u64,
         label: Option<Bound<'py, PyDict>>,
+        hold: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         self.ensure_initialized()?;
         let agent = self.agent(agent_id)?;
         let tracking = self.kernel.config().policy.labels.enabled;
+        if hold && !tracking {
+            return Err(PyValueError::new_err(
+                "information-flow labels are off; set policy.labels.enabled to hold a result",
+            ));
+        }
         let declared = match label {
             Some(label) => Some(label_from_py(label)?),
             None => None,
@@ -902,13 +934,19 @@ impl PyKernel {
             runtime.block_on(async {
                 if tracking {
                     let request = Labeled::new(request, declared.unwrap_or_default());
-                    kernel
-                        .execute_labeled(&agent.id, &agent.session, request)
-                        .await
-                        .map(|labeled| {
-                            let (response, label) = labeled.into_parts();
-                            (response, Some(label))
-                        })
+                    let outcome = if hold {
+                        kernel
+                            .execute_held(&agent.id, &agent.session, request)
+                            .await
+                    } else {
+                        kernel
+                            .execute_labeled(&agent.id, &agent.session, request)
+                            .await
+                    };
+                    outcome.map(|labeled| {
+                        let (response, label) = labeled.into_parts();
+                        (response, Some(label))
+                    })
                 } else {
                     kernel
                         .execute(&agent.id, &agent.session, request)
@@ -946,7 +984,75 @@ impl PyKernel {
             None => py.None().into_bound(py),
         };
         result.set_item("label", label)?;
+        let handle = match response.result.as_ref() {
+            Some(value) if hold && response.success => crate::kernel::ifc::handle_id(value),
+            _ => None,
+        };
+        result.set_item("handle", handle)?;
         Ok(result)
+    }
+
+    /// Gives the agent the value the kernel holds for it under `handle`
+    /// ([`Kernel::read_handle`], docs/adr/0028), and raises the agent's label
+    /// by the value's label, since the agent now holds the data. `handle` is
+    /// the handle's id (`"h-..."`) or the handle itself
+    /// (`{"$vak_handle": "h-..."}`). The value stays held until released.
+    ///
+    /// Returns a dict with `value` (as a Python object) and `label`.
+    ///
+    /// # Errors
+    ///
+    /// - `PermissionError` with args `(policy_id, reason)` if nothing is held
+    ///   for this agent under `handle`; another agent's handle is never found.
+    /// - `ValueError` if the agent isn't registered or `handle` isn't a handle.
+    /// - `RuntimeError` if labels are off.
+    fn read_handle<'py>(
+        &self,
+        py: Python<'py>,
+        agent_id: &str,
+        handle: Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        self.ensure_initialized()?;
+        let agent = self.agent(agent_id)?;
+        let id = handle_from_py(&handle)?;
+        let (kernel, runtime) = (Arc::clone(&self.kernel), Arc::clone(&self.runtime));
+        let outcome =
+            py.detach(move || runtime.block_on(async { kernel.read_handle(&agent.id, &id).await }));
+        let read = match outcome {
+            Ok(read) => read,
+            Err(KernelError::PolicyViolation { reason, policy_id }) => {
+                return Err(PyPermissionError::new_err((policy_id, reason)));
+            }
+            Err(e) => return Err(PyRuntimeError::new_err(e.to_string())),
+        };
+        let (value, label) = read.into_parts();
+        let result = PyDict::new(py);
+        result.set_item("value", json_to_py(py, &value)?)?;
+        result.set_item("label", json_to_py(py, &serde_json::json!(label))?)?;
+        Ok(result)
+    }
+
+    /// Drops the value the kernel holds for the agent under `handle`
+    /// ([`Kernel::release_handle`]); later calls naming it are refused.
+    /// `handle` is the id or the handle itself. Returns whether a value was
+    /// held there.
+    ///
+    /// # Errors
+    ///
+    /// `ValueError` if the agent isn't registered or `handle` isn't a handle.
+    fn release_handle(
+        &self,
+        py: Python<'_>,
+        agent_id: &str,
+        handle: Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        self.ensure_initialized()?;
+        let agent = self.agent(agent_id)?;
+        let id = handle_from_py(&handle)?;
+        let (kernel, runtime) = (Arc::clone(&self.kernel), Arc::clone(&self.runtime));
+        Ok(py.detach(move || {
+            runtime.block_on(async { kernel.release_handle(&agent.id, &id).await })
+        }))
     }
 
     /// Registers the Python callable `func` as the host tool `name`
@@ -1381,7 +1487,17 @@ mod tests {
             let params = PyDict::new(py);
             params.set_item("text", "drop tables").unwrap();
             let refused = kernel
-                .execute_tool(py, "echo", "agent-1", "say", params, 5_000, u64::MAX, None)
+                .execute_tool(
+                    py,
+                    "echo",
+                    "agent-1",
+                    "say",
+                    params,
+                    5_000,
+                    u64::MAX,
+                    None,
+                    false,
+                )
                 .unwrap_err();
             assert!(refused.is_instance_of::<PyPermissionError>(py), "{refused}");
             assert!(refused.to_string().contains("guard.judge"), "{refused}");
@@ -1389,7 +1505,17 @@ mod tests {
             let params = PyDict::new(py);
             params.set_item("text", "hello").unwrap();
             kernel
-                .execute_tool(py, "echo", "agent-1", "say", params, 5_000, u64::MAX, None)
+                .execute_tool(
+                    py,
+                    "echo",
+                    "agent-1",
+                    "say",
+                    params,
+                    5_000,
+                    u64::MAX,
+                    None,
+                    false,
+                )
                 .unwrap();
 
             let logs = kernel.get_audit_logs(py, PyDict::new(py)).unwrap();
@@ -1449,6 +1575,7 @@ mod tests {
                     5_000,
                     u64::MAX,
                     None,
+                    false,
                 )
                 .unwrap();
 
@@ -1503,6 +1630,7 @@ mod tests {
                     5_000,
                     u64::MAX,
                     label,
+                    false,
                 )
             };
 
@@ -1553,6 +1681,132 @@ mod tests {
         });
     }
 
+    /// `hold=True` keeps a result in the kernel and answers with a handle
+    /// (docs/adr/0028): the agent's label doesn't rise until it reads the
+    /// value, a later call can pass the handle in its params, and a released
+    /// or foreign handle is refused.
+    #[test]
+    fn execute_tool_holds_results_behind_handles() {
+        use crate::kernel::ifc::{Integrity, Readers, SourceLabel};
+
+        Python::initialize();
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let mut config = KernelConfig::default();
+        config.policy.labels.enabled = true;
+        config.policy.labels.sources.insert(
+            "echo".to_string(),
+            SourceLabel {
+                integrity: Integrity::Untrusted,
+                readers: Readers::Public,
+            },
+        );
+        let labelled = runtime.block_on(Kernel::new(config)).unwrap();
+        let mut kernel = PyKernel::from_kernel(runtime, Arc::new(labelled));
+
+        Python::attach(|py| {
+            for agent in ["agent-1", "agent-2"] {
+                kernel
+                    .register_agent(agent, agent, PyDict::new(py))
+                    .unwrap();
+            }
+            let context = |kernel: &PyKernel, agent: &str| {
+                let id = kernel.agent(agent).unwrap().id;
+                kernel
+                    .runtime
+                    .block_on(kernel.kernel.context_label(&id))
+                    .unwrap_or_default()
+            };
+            let call = |kernel: &PyKernel, params: serde_json::Value, hold: bool| {
+                let params = json_to_py(py, &params)
+                    .unwrap()
+                    .cast_into::<PyDict>()
+                    .unwrap();
+                kernel
+                    .execute_tool(
+                        py,
+                        "echo",
+                        "agent-1",
+                        "say",
+                        params,
+                        5_000,
+                        u64::MAX,
+                        None,
+                        hold,
+                    )
+                    .map(|result| py_to_json(result.into_any()).unwrap())
+            };
+
+            let held = call(&kernel, serde_json::json!({"text": "page"}), true).unwrap();
+            let id = held["handle"].as_str().unwrap().to_string();
+            assert_eq!(held["result"], serde_json::json!({"$vak_handle": id}));
+            assert_eq!(held["label"]["integrity"], "untrusted");
+            assert_eq!(
+                context(&kernel, "agent-1").integrity,
+                Integrity::Trusted,
+                "holding a result doesn't raise the agent's label"
+            );
+
+            // The handle passed in params reaches the tool as its value.
+            let used = call(&kernel, serde_json::json!({"quote": held["result"]}), false).unwrap();
+            assert_eq!(
+                used["result"]["params"]["quote"]["params"]["text"], "page",
+                "{used}"
+            );
+            assert!(used["handle"].is_null());
+
+            // Reading it raises the agent's label; the id or the handle
+            // itself both name it.
+            let other = call(&kernel, serde_json::json!({"text": "other"}), true).unwrap();
+            for handle in [
+                json_to_py(py, &serde_json::json!(id)).unwrap(),
+                json_to_py(py, &other["result"]).unwrap(),
+            ] {
+                let read = py_to_json(
+                    kernel
+                        .read_handle(py, "agent-1", handle)
+                        .unwrap()
+                        .into_any(),
+                )
+                .unwrap();
+                assert_eq!(read["label"]["integrity"], "untrusted");
+                assert_eq!(read["value"]["action"], "say");
+            }
+
+            // Another agent's handle isn't found; a released one is gone.
+            let foreign = json_to_py(py, &serde_json::json!(id)).unwrap();
+            let err = kernel.read_handle(py, "agent-2", foreign).unwrap_err();
+            assert!(err.is_instance_of::<PyPermissionError>(py), "{err}");
+            let mine = json_to_py(py, &serde_json::json!(id)).unwrap();
+            assert!(kernel.release_handle(py, "agent-1", mine).unwrap());
+            let gone = json_to_py(py, &serde_json::json!(id)).unwrap();
+            assert!(!kernel.release_handle(py, "agent-1", gone).unwrap());
+            let err =
+                call(&kernel, serde_json::json!({"quote": held["result"]}), false).unwrap_err();
+            assert!(err.is_instance_of::<PyPermissionError>(py), "{err}");
+
+            let not_a_handle = json_to_py(py, &serde_json::json!({"id": "h-1"})).unwrap();
+            let err = kernel.read_handle(py, "agent-1", not_a_handle).unwrap_err();
+            assert!(err.is_instance_of::<PyValueError>(py), "{err}");
+
+            // With labels off nothing is held.
+            let mut unlabelled = PyKernel::default().unwrap();
+            unlabelled
+                .register_agent("agent-1", "Agent One", PyDict::new(py))
+                .unwrap();
+            let err = call(&unlabelled, serde_json::json!({}), true).unwrap_err();
+            assert!(err.is_instance_of::<PyValueError>(py), "{err}");
+            let handle = json_to_py(py, &serde_json::json!("h-1")).unwrap();
+            let err = unlabelled.read_handle(py, "agent-1", handle).unwrap_err();
+            assert!(err.is_instance_of::<PyRuntimeError>(py), "{err}");
+        });
+    }
+
     /// A registered agent's call runs through `Kernel::execute`: the tool
     /// runs, and the kernel records the decision and the outcome, which the
     /// audit-log methods then read back.
@@ -1569,7 +1823,17 @@ mod tests {
             params.set_item("text", "hello").unwrap();
 
             let result = kernel
-                .execute_tool(py, "echo", "agent-1", "say", params, 5_000, 128 << 20, None)
+                .execute_tool(
+                    py,
+                    "echo",
+                    "agent-1",
+                    "say",
+                    params,
+                    5_000,
+                    128 << 20,
+                    None,
+                    false,
+                )
                 .unwrap();
             let result = result.as_any();
             assert_eq!(get(result, "success"), serde_json::json!(true));
@@ -1650,6 +1914,7 @@ mod tests {
                     5_000,
                     128 << 20,
                     None,
+                    false,
                 )
                 .unwrap_err();
             assert!(
@@ -1676,7 +1941,17 @@ mod tests {
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
             let run = |kernel: &mut PyKernel, tool: &str, agent: &str, memory: u64| {
-                kernel.execute_tool(py, tool, agent, "run", PyDict::new(py), 5_000, memory, None)
+                kernel.execute_tool(
+                    py,
+                    tool,
+                    agent,
+                    "run",
+                    PyDict::new(py),
+                    5_000,
+                    memory,
+                    None,
+                    false,
+                )
             };
 
             // A tool the kernel's policy doesn't allow.

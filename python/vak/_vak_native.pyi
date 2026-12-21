@@ -8,7 +8,7 @@ for Python users.
 Auto-generated from Rust source: src/python.rs
 """
 
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 
 __version__: str
@@ -291,6 +291,7 @@ class Kernel:
         timeout_ms: int,
         memory_limit: int,
         label: Optional[Dict[str, Any]] = None,
+        hold: bool = False,
     ) -> Dict[str, Any]:
         """Execute a tool through the kernel (``Kernel::execute``).
 
@@ -301,22 +302,52 @@ class Kernel:
         sooner. A WASM skill runs under ``memory_limit`` when it is tighter
         than the kernel's limit. With ``policy.labels.enabled``, ``label``
         declares the label of data the kernel never returned (any of
-        ``integrity``, ``readers`` and ``sources``).
+        ``integrity``, ``readers`` and ``sources``). With ``hold``, the
+        kernel keeps a successful result (``Kernel::execute_held``, ADR
+        0028) and ``result`` is a handle, ``{"$vak_handle": "h-..."}``.
 
         Returns:
             ``request_id`` (str), ``success`` (bool), ``result`` (the tool's
             output), ``error`` (str or None), ``execution_time_ms`` (int),
-            ``receipt`` (the kernel's audit receipt) and ``label`` (the
-            result's label, or None with labels off).
+            ``receipt`` (the kernel's audit receipt), ``label`` (the
+            result's label, or None with labels off) and ``handle`` (the
+            held result's handle id, or None).
 
         Raises:
             PermissionError: The kernel's policy refused the call; ``args``
                 is ``(policy_id, reason)``. Nothing ran.
             ValueError: The agent is not registered, ``label`` isn't a
-                label, or a label was declared with labels off. Nothing ran.
+                label, or a label was declared or ``hold`` asked for with
+                labels off. Nothing ran.
             RuntimeError: The kernel refused the call for another reason (an
                 unknown tool, or a ``memory_limit`` tighter than the kernel's
                 on a tool that runs in this process). Nothing ran.
+        """
+        ...
+
+    def read_handle(self, agent_id: str, handle: Union[str, Dict[str, Any]]) -> Dict[str, Any]:
+        """Read a value held for the agent (``Kernel::read_handle``) and raise
+        the agent's label by its label. ``handle`` is the handle or its id.
+
+        Returns:
+            ``value`` and ``label``.
+
+        Raises:
+            PermissionError: Nothing is held for this agent under
+                ``handle``; ``args`` is ``(policy_id, reason)``.
+            ValueError: The agent is not registered or ``handle`` isn't a
+                handle.
+            RuntimeError: Labels are off.
+        """
+        ...
+
+    def release_handle(self, agent_id: str, handle: Union[str, Dict[str, Any]]) -> bool:
+        """Drop a value held for the agent (``Kernel::release_handle``).
+        Returns whether one was held there.
+
+        Raises:
+            ValueError: The agent is not registered or ``handle`` isn't a
+                handle.
         """
         ...
 

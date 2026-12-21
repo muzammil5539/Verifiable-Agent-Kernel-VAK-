@@ -1,4 +1,5 @@
-"""Information-flow labels through the Python SDK (ADR 0014).
+"""Information-flow labels and value handles through the Python SDK
+(ADR 0014, ADR 0028).
 
 ``execute_tool`` declares the label of data the kernel never returned and
 answers with the result's label. Skipped unless the native module is
@@ -10,7 +11,7 @@ from __future__ import annotations
 import pytest
 from vak import AgentConfig, KernelConfig, ToolRequest, VakKernel
 from vak.config import LabelConfig, PolicyConfig, SecurityConfig
-from vak.exceptions import ToolExecutionError
+from vak.exceptions import PolicyViolationError, ToolExecutionError, VakError
 
 
 def labelled_kernel(**labels):
@@ -101,3 +102,59 @@ def test_with_labels_off_there_is_no_label_and_declaring_one_is_refused(native):
     assert kernel.execute_tool("bot", "echo", "say", {}).label is None
     with pytest.raises(ToolExecutionError, match="labels are off"):
         kernel.execute_tool("bot", "echo", "say", {}, label={"integrity": "untrusted"})
+
+
+def test_a_held_result_is_a_handle_and_the_agent_stays_clean(native):
+    kernel = labelled_kernel(sources={"lookup": {"integrity": "untrusted"}})
+    kernel.register_tool("lookup", lambda key="": {"page": key})
+
+    held = kernel.execute_tool("bot", "lookup", "run", {"key": "a"}, hold=True)
+    assert held.success, held.error
+    assert held.result == {"$vak_handle": held.handle}
+    assert held.label["integrity"] == "untrusted"
+
+    # Holding didn't raise the agent's label: a plain call is still trusted.
+    assert kernel.execute_tool("bot", "echo", "say", {}).label["integrity"] == "trusted"
+
+    # The handle in parameters reaches the tool as the value, and the call
+    # is labelled by it.
+    used = kernel.execute_tool("bot", "echo", "say", {"quote": held.result})
+    assert used.result["params"]["quote"] == {"page": "a"}
+    assert used.label["integrity"] == "untrusted"
+
+
+def test_reading_and_releasing_a_handle(native):
+    kernel = labelled_kernel(sources={"lookup": {"integrity": "untrusted"}})
+    kernel.register_tool("lookup", lambda key="": {"page": key})
+    held = kernel.execute_tool("bot", "lookup", "run", {"key": "b"}, hold=True)
+
+    read = kernel.read_handle("bot", held.handle)
+    assert read["value"] == {"page": "b"}
+    assert read["label"]["integrity"] == "untrusted"
+    assert kernel.read_handle("bot", held.result)["value"] == {"page": "b"}
+
+    assert kernel.release_handle("bot", held.result) is True
+    assert kernel.release_handle("bot", held.handle) is False
+    with pytest.raises(PolicyViolationError):
+        kernel.read_handle("bot", held.handle)
+    with pytest.raises(PolicyViolationError):
+        kernel.execute_tool("bot", "echo", "say", {"quote": held.result})
+    with pytest.raises(VakError):
+        kernel.read_handle("bot", {"id": held.handle})
+
+
+def test_a_handle_belongs_to_its_agent(native):
+    kernel = labelled_kernel()
+    kernel.register_agent(AgentConfig(agent_id="other", name="Other"))
+    held = kernel.execute_tool("bot", "echo", "say", {"text": "mine"}, hold=True)
+    with pytest.raises(PolicyViolationError):
+        kernel.read_handle("other", held.handle)
+
+
+def test_with_labels_off_nothing_is_held(native):
+    kernel = VakKernel(config=KernelConfig(security=SecurityConfig(allowed_tools=["echo"])))
+    kernel.initialize()
+    kernel.register_agent(AgentConfig(agent_id="bot", name="Bot"))
+    with pytest.raises(ToolExecutionError, match="labels are off"):
+        kernel.execute_tool("bot", "echo", "say", {}, hold=True)
+    assert kernel.execute_tool("bot", "echo", "say", {}).handle is None

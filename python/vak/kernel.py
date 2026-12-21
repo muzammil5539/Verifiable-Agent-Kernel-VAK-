@@ -400,6 +400,7 @@ class VakKernel:
         timeout_ms: int = 5000,
         memory_limit_bytes: int | None = None,
         label: dict[str, Any] | None = None,
+        hold: bool = False,
     ) -> ToolResponse:
         """
         Execute a tool action on behalf of an agent, through the kernel.
@@ -427,6 +428,13 @@ class VakKernel:
                 agent's label, which only rises. Results the kernel
                 returned are already in that label, so there's no need to
                 declare them.
+            hold: With labels on, keep a successful result in the kernel
+                (ADR 0028). ``result`` is then a handle,
+                ``{"$vak_handle": "h-..."}``, also given as ``handle``, and
+                the agent's label doesn't rise until it reads the value
+                with ``read_handle``. Put the handle anywhere in a later
+                call's ``parameters`` and the kernel puts the value there
+                before the tool runs, labelling the call by it.
 
         Returns:
             The tool execution response. A tool that ran and failed has
@@ -437,8 +445,9 @@ class VakKernel:
             AgentNotFoundError: If the agent is not registered.
             PolicyViolationError: If the kernel's policy refuses the call.
             ToolExecutionError: If the kernel refuses it for another reason,
-                ``label`` isn't a label, a label is declared with labels
-                off, or there is no kernel to run it. Nothing ran.
+                ``label`` isn't a label, a label is declared or ``hold``
+                asked for with labels off, or there is no kernel to run it.
+                Nothing ran.
         """
         self._ensure_initialized()
         if agent_id not in self._registered_agents:
@@ -451,7 +460,7 @@ class VakKernel:
         try:
             result = self._native_kernel.execute_tool(
                 tool_id, agent_id, action, parameters or {}, timeout_ms, memory_limit,
-                label,
+                label, hold,
             )
         except PermissionError as e:
             # The kernel's policy refused it: args are (policy_id, reason).
@@ -476,7 +485,64 @@ class VakKernel:
             audit_trail=list(result.get("audit_trail", [])),
             receipt=result.get("receipt"),
             label=result.get("label"),
+            handle=result.get("handle"),
         )
+
+    def read_handle(self, agent_id: str, handle: str | dict[str, Any]) -> dict[str, Any]:
+        """
+        Read a value the kernel holds for an agent (ADR 0028).
+
+        The agent now holds the data, so its label rises by the value's
+        label. The value stays held until ``release_handle``.
+
+        Args:
+            agent_id: The agent the value is held for.
+            handle: The handle, ``{"$vak_handle": "h-..."}``, or its id.
+
+        Returns:
+            ``value`` (the held value) and ``label`` (its label).
+
+        Raises:
+            AgentNotFoundError: If the agent is not registered.
+            PolicyViolationError: If nothing is held for this agent under
+                ``handle``. Another agent's handle is never found.
+            VakError: If ``handle`` isn't a handle, labels are off, or
+                there is no kernel.
+        """
+        native = self._require_kernel("read_handle")
+        if agent_id not in self._registered_agents:
+            raise AgentNotFoundError(agent_id)
+        try:
+            return dict(native.read_handle(agent_id, handle))
+        except PermissionError as e:
+            if len(e.args) >= 2:
+                policy_id, reason = e.args[0], e.args[1]
+            else:
+                policy_id, reason = "kernel.handles", str(e)
+            raise PolicyViolationError(PolicyDecision(
+                effect=PolicyEffect.DENY,
+                policy_id=str(policy_id),
+                reason=str(reason),
+            )) from e
+        except (ValueError, RuntimeError) as e:
+            raise VakError(str(e)) from e
+
+    def release_handle(self, agent_id: str, handle: str | dict[str, Any]) -> bool:
+        """
+        Drop a value the kernel holds for an agent; later calls naming its
+        handle are refused. Returns whether a value was held there.
+
+        Raises:
+            AgentNotFoundError: If the agent is not registered.
+            VakError: If ``handle`` isn't a handle, or there is no kernel.
+        """
+        native = self._require_kernel("release_handle")
+        if agent_id not in self._registered_agents:
+            raise AgentNotFoundError(agent_id)
+        try:
+            return bool(native.release_handle(agent_id, handle))
+        except ValueError as e:
+            raise VakError(str(e)) from e
 
     def execute_tool_request(self, request: ToolRequest) -> ToolResponse:
         """Execute a tool using a ToolRequest object."""

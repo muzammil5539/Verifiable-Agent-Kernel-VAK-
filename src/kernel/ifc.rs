@@ -567,6 +567,17 @@ pub fn handle_object(id: &str) -> serde_json::Value {
     serde_json::json!({ HANDLE_KEY: id })
 }
 
+/// The id in a handle object, `{"$vak_handle": id}`, or `None` if `value`
+/// isn't exactly one.
+pub fn handle_id(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Object(map) if map.len() == 1 => {
+            map.get(HANDLE_KEY)?.as_str().map(str::to_string)
+        }
+        _ => None,
+    }
+}
+
 /// A value the kernel holds for an agent, which the agent hasn't read.
 #[derive(Debug, Clone)]
 struct Held {
@@ -977,6 +988,15 @@ external: ["email:*"]
         );
         held.release(&id);
         assert!(held.hold(json!(1), Label::trusted()).is_some());
+    }
+
+    #[test]
+    fn test_handle_id_reads_only_a_handle() {
+        let handle = handle_object("h-1");
+        assert_eq!(handle_id(&handle).as_deref(), Some("h-1"));
+        assert_eq!(handle_id(&json!({HANDLE_KEY: "h-1", "extra": 1})), None);
+        assert_eq!(handle_id(&json!({HANDLE_KEY: 7})), None);
+        assert_eq!(handle_id(&json!("h-1")), None);
     }
 
     #[test]
