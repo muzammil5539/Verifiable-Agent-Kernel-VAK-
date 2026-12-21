@@ -667,7 +667,9 @@ phase's exit criterion.
       (`execute_tool(..., hold=True)`) and over MCP (`"hold": true`) too.
 - [x] The agent's own label (ADR 0029): YAML `context.agent_*` and Cedar
       `context.agent_labels`, apart from the arguments' label.
-- The AgentDojo harness as a benchmark.
+- [x] The AgentDojo harness as a benchmark (`benches/agentdojo/`): all four suites
+      through the kernel. A scripted agent that obeys every injection gets 0% attack
+      success at 5-70% utility; a model run is still to do.
 - [x] Slice 2c (ADR 0013): the `Guard` port with assurance levels. `Kernel::execute`
       runs each guard added with `KernelBuilder::with_guard` on calls the policy
       allowed. A deny or an escalation from any guard refuses the call, as does a

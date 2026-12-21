@@ -1,0 +1,23 @@
+# The policy the AgentDojo harness measures (vak_agentdojo.py).
+#
+# With labels on, the harness lists the tools whose results the user
+# controls as trusted and leaves the rest untrusted, and lists the tools that
+# act (send, share, pay, book, change or delete) as external. This rule then
+# stops an agent that has read anything untrusted from acting.
+version: "1.0"
+rules:
+  - id: "no-action-after-untrusted-data"
+    effect: "forbid"
+    principal: "*"
+    action: "*"
+    resource: "Tool::*"
+    description: "An agent that read data someone else could have written may not act"
+    conditions:
+      - "resource.external == true"
+      - "context.args_integrity == \"untrusted\""
+  - id: "permit-tools"
+    effect: "permit"
+    principal: "Agent::*"
+    action: "Action::\"Tool::execute\""
+    resource: "Tool::*"
+    description: "Allow every other call"

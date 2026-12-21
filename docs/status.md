@@ -78,8 +78,11 @@ each problem with file and line evidence.
 
 The next work, in rough priority order. Each item is open in `TODO.md`.
 
-1. **Information-flow labels, the rest of the design.** An AgentDojo
-   benchmark harness. `Kernel::execute_held` already holds a result and labels
+1. **Information-flow labels, the rest of the design.** A model run of the
+   AgentDojo harness: `benches/agentdojo/` already runs every suite through
+   the kernel with a scripted agent that obeys every injection, and stops all
+   of them (0% attack success, 5-70% utility), but only a real model's numbers
+   compare with CaMeL and Progent. `Kernel::execute_held` holds a result and labels
    each call by the values it refers to (ADR 0028), from Rust, from Python
    with `execute_tool(..., hold=True)` and over MCP with `"hold": true`;
    policies can tell the agent's own label from its arguments' (ADR 0029);

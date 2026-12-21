@@ -207,7 +207,12 @@ request path. In order of leverage:
          with `"hold": true` and the `read_handle` and `release_handle`
          tools. Policies read the agent's own label apart from its arguments'
          (ADR 0029): YAML `context.agent_*`, Cedar `context.agent_labels`.
-      3. **The AgentDojo harness** (Phase 2's exit criterion).
+      3. ~~**The AgentDojo harness.**~~ Done: `benches/agentdojo/` runs all
+         four suites with every tool call through the kernel. A scripted agent
+         that obeys every injection gets 0% attack success under
+         `policy.yaml`, at 5-70% utility. Still open: a model run, which
+         costs API money, to check Phase 2's exit criterion against CaMeL
+         and Progent.
       4. ~~**MCP agent identity.**~~ Done: the agent is bound to the server
          (`create_vak_mcp_server_for_agent`, `vak mcp --agent`), and a call
          that names another agent is refused.
