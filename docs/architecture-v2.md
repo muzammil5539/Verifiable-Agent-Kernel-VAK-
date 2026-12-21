@@ -573,7 +573,7 @@ let proof = kernel.prove_audit_inclusion(0).await?;  // anyone can verify
 | Datalog | Heuristic (exact strings) | **Enforced** on Ascent, as a guard (ADR 0020) that passes permitted calls (ADR 0022) and joins a plan's steps (ADR 0023) | permits from configuration |
 | PRM / ToT | Heuristic (LLM judge) | Heuristic (documented) | trained PRM + calibration |
 | Prompt-injection | Heuristic (regex) | Heuristic, as a guard that never passes (ADR 0019) | IFC labels: Enforced |
-| IFC labels | none | **Enforced for propagation inside the kernel (2d)**, per agent; only as good as the framework's declared labels and agent identities | value handles in Python and MCP; a policy can't yet tell the context's label from the arguments' |
+| IFC labels | none | **Enforced for propagation inside the kernel (2d)**, per agent; only as good as the framework's declared labels and agent identities | value handles in MCP; a policy can't yet tell the context's label from the arguments' |
 | ZK proofs | unsound | unsound (documented, not default) | zkVM research track |
 | Swarm consensus | unauthenticated tally | unchanged | signed `QuorumVote` |
 
@@ -659,7 +659,8 @@ phase's exit criterion.
       declared whole or not at all; SymCC proves the example's information-flow
       properties.
 - [x] Value handles (ADR 0028): `execute_held`, `read_handle`, `release_handle`; a
-      call is labelled by the held values it refers to. Not yet in Python or MCP.
+      call is labelled by the held values it refers to. In Python too
+      (`execute_tool(..., hold=True)`); not yet in MCP.
 - The AgentDojo harness as a benchmark.
 - [x] Slice 2c (ADR 0013): the `Guard` port with assurance levels. `Kernel::execute`
       runs each guard added with `KernelBuilder::with_guard` on calls the policy

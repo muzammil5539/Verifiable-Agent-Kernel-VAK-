@@ -202,7 +202,8 @@ request path. In order of leverage:
          keeps a result and returns `{"$vak_handle": id}`; a handle in a later
          call's arguments is resolved, and labels them with the agent's context
          joined with the values they refer to. `read_handle` and
-         `release_handle`. Still to do: the Python SDK and the MCP gateway,
+         `release_handle`. In Python, `execute_tool(..., hold=True)`,
+         `read_handle` and `release_handle`. Still to do: the MCP gateway,
          and a separate `context.integrity` for policies.
       3. **The AgentDojo harness** (Phase 2's exit criterion).
       4. ~~**MCP agent identity.**~~ Done: the agent is bound to the server

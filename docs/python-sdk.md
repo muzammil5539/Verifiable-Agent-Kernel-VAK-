@@ -214,6 +214,30 @@ response.label  # {"integrity": "untrusted", "readers": "public", "sources": [..
 - With labels off, `response.label` is `None`, and declaring a label raises
   `ToolExecutionError` before anything runs.
 
+### Value handles
+
+Reading an untrusted page makes the agent's label untrusted, and every call
+after it is labelled untrusted too. To keep the agent clean, have the kernel
+hold the page and pass a handle instead
+([ADR 0028](adr/0028-value-handles-label-arguments-by-what-they-refer-to.md)):
+
+```python
+page = kernel.execute_tool("analyst", "fetch", "get", {"url": url}, hold=True)
+page.result   # {"$vak_handle": "h-..."}; page.handle is the id
+page.label    # the page's label; the agent's label hasn't risen
+
+# The kernel puts the page where the handle is before the tool runs, and
+# labels this call by it. Calls that don't carry it stay trusted.
+kernel.execute_tool("analyst", "summarize", "run", {"text": page.result})
+
+kernel.read_handle("analyst", page.handle)    # {"value": ..., "label": ...}; raises the agent's label
+kernel.release_handle("analyst", page.handle)  # True; the handle is now refused
+```
+
+A handle works only for the agent it was held for; any other handle raises
+`PolicyViolationError`. Each agent holds at most 1024 values and 64 MiB.
+With labels off, `hold=True` raises `ToolExecutionError`.
+
 ## Running your own functions (unreleased)
 
 On `main`, `kernel.guard(agent_id)` wraps a Python function so every call goes
