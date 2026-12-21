@@ -74,6 +74,7 @@ alone and can pass a rule on `context.args_integrity`, while `send(to: ..., body
   labels don't.
 - **Not yet in the policy languages.** A policy sees one label for the arguments.
   It can't yet tell the agent's context label (which tool it chose) from the
-  arguments' (what data flows), or one argument's label from another's. The MCP
-  gateway doesn't hold values yet; the Python SDK does, with
-  `execute_tool(..., hold=True)`, `read_handle` and `release_handle`.
+  arguments' (what data flows), or one argument's label from another's. The Python
+  SDK (`execute_tool(..., hold=True)`, `read_handle`, `release_handle`) and the MCP
+  server (`execute_skill` with `"hold": true`, and the `read_handle` and
+  `release_handle` tools) hold values too.

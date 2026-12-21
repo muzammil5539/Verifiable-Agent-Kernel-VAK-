@@ -71,6 +71,8 @@ The refused call is in the log too: every decision is recorded before anything r
 **Unreleased:** in the next release, `vak mcp --agent NAME` (add
 `"--agent", "claude-desktop"` to `args`) names the agent every call from that client runs as, so its budget, labels and audit records stay with it. A tool call can't pick another agent: one that sends a different `agent_id` is refused. Give each client its own `vak mcp` with its own `--agent`. Without `--agent`, calls run as `anonymous`. In 0.4.0 there is no `--agent`, and each tool call names its agent in `agent_id`.
 
+**Unreleased:** with `policy.labels.enabled` in the config, `execute_skill` answers with the result's information-flow `label`, and `"hold": true` keeps the result in the kernel and answers with a handle, `{"$vak_handle": "h-..."}`, without raising the agent's label ([ADR 0028](../docs/adr/0028-value-handles-label-arguments-by-what-they-refer-to.md)). A handle anywhere in a later call's `input` reaches the skill as the value it names. The server then also offers `read_handle`, which returns a held value and its label and raises the agent's label, and `release_handle`, which drops one.
+
 ## License
 
 MIT or Apache-2.0, at your option.

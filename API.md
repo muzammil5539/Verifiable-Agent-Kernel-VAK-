@@ -1732,7 +1732,9 @@ JSON-RPC Model Context Protocol server. `create_vak_mcp_server` registers the VA
 tools; its `execute_skill` runs each call through `Kernel::execute` on the kernel it is
 given, and answers with the skill's result and the kernel's receipt, or an error result
 if the kernel refused or the skill failed. MCP agent names map to agent IDs with
-`mcp_agent_id`.
+`mcp_agent_id`. With `policy.labels.enabled`, `execute_skill` also answers with the
+result's label and takes `"hold": true` (ADR 0028), and the server offers
+`read_handle` and `release_handle` (`HandleToolHandler`).
 
 ```rust
 use std::sync::Arc;
