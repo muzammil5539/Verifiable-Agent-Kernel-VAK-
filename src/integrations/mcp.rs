@@ -54,7 +54,8 @@ use thiserror::Error;
 use tokio::sync::RwLock;
 use tracing::{debug, info};
 
-use crate::kernel::types::{AgentId, SessionId, ToolRequest as KernelToolRequest};
+use crate::kernel::ifc::{self, Label, Labeled};
+use crate::kernel::types::{AgentId, KernelError, SessionId, ToolRequest as KernelToolRequest};
 use crate::kernel::Kernel;
 
 // Error Types
@@ -851,6 +852,13 @@ impl ToolHandler for VerifyPlanToolHandler {
 /// renaming itself. A name that is a UUID is used as the [`AgentId`]; any
 /// other name, including the default "anonymous", is mapped to a fixed UUID
 /// derived from it ([`mcp_agent_id`]). Each call is its own session.
+///
+/// With `policy.labels.enabled` (docs/adr/0014) the result carries its
+/// `label`, and `hold: true` keeps a successful result in the kernel
+/// (docs/adr/0028): `result` is then a handle, `{"$vak_handle": "h-..."}`,
+/// and the agent's label doesn't rise. A handle anywhere in a later call's
+/// `input` reaches the skill as the value it names; `read_handle` and
+/// `release_handle` ([`HandleToolHandler`]) read and drop held values.
 #[derive(Debug, Clone)]
 pub struct ExecuteSkillToolHandler {
     kernel: Arc<Kernel>,
@@ -902,6 +910,8 @@ impl ToolHandler for ExecuteSkillToolHandler {
             input: serde_json::Value,
             #[serde(default)]
             agent_id: String,
+            #[serde(default)]
+            hold: bool,
         }
 
         let params: ExecuteSkillArgs =
@@ -916,6 +926,13 @@ impl ToolHandler for ExecuteSkillToolHandler {
 
         if let Err(text) = check_claimed_agent(&self.agent, &params.agent_id) {
             return failed(text);
+        }
+        let tracking = self.kernel.config().policy.labels.enabled;
+        if params.hold && !tracking {
+            return failed(
+                "information-flow labels are off; set policy.labels.enabled to hold a result"
+                    .to_string(),
+            );
         }
 
         // Safety check before execution
@@ -937,21 +954,41 @@ impl ToolHandler for ExecuteSkillToolHandler {
         let agent = mcp_agent_id(agent_name);
         let session = SessionId::new();
         let request = KernelToolRequest::new(params.skill_id.clone(), params.input);
-        let outcome = self.kernel.execute(&agent, &session, request).await;
+        let outcome = if tracking {
+            let request = Labeled::new(request, Label::default());
+            let labeled = if params.hold {
+                self.kernel.execute_held(&agent, &session, request).await
+            } else {
+                self.kernel.execute_labeled(&agent, &session, request).await
+            };
+            labeled.map(|labeled| {
+                let (response, label) = labeled.into_parts();
+                (response, Some(label))
+            })
+        } else {
+            self.kernel
+                .execute(&agent, &session, request)
+                .await
+                .map(|response| (response, None))
+        };
         self.kernel.end_session(&session).await;
 
         match outcome {
-            Ok(response) if response.success => {
-                let text = serde_json::to_string_pretty(&serde_json::json!({
+            Ok((response, label)) if response.success => {
+                let mut body = serde_json::json!({
                     "result": response.result,
                     "receipt": response.receipt,
-                }))?;
+                });
+                if let Some(label) = label {
+                    body["label"] = serde_json::json!(label);
+                }
+                let text = serde_json::to_string_pretty(&body)?;
                 Ok(ToolCallResult {
                     content: vec![ContentItem::Text { text }],
                     is_error: false,
                 })
             }
-            Ok(response) => failed(format!(
+            Ok((response, _)) => failed(format!(
                 "Skill '{}' failed: {}",
                 params.skill_id,
                 response.error.unwrap_or_default()
@@ -973,10 +1010,137 @@ impl ToolHandler for ExecuteSkillToolHandler {
                     },
                     "input": {
                         "type": "object",
-                        "description": "Input data for the skill"
+                        "description": "Input data for the skill. A handle, {\"$vak_handle\": id}, anywhere in it is replaced by the value it names"
+                    },
+                    "hold": {
+                        "type": "boolean",
+                        "description": "With information-flow labels on, keep the result in the kernel and return a handle to it"
                     }
                 },
                 "required": ["skill_id"]
+            }),
+        }
+    }
+}
+
+/// The MCP tools `read_handle` and `release_handle` (docs/adr/0028): read
+/// or drop a value the kernel holds for the server's agent after
+/// `execute_skill` with `hold: true`.
+///
+/// `read_handle` returns the value and its label and raises the agent's
+/// label, since the agent now holds the data. `release_handle` drops the
+/// value, so later calls naming it are refused. `handle` is the handle,
+/// `{"$vak_handle": id}`, or its id. As with `execute_skill`, the agent is
+/// the server's, never one the caller names.
+#[derive(Debug, Clone)]
+pub struct HandleToolHandler {
+    kernel: Arc<Kernel>,
+    agent: String,
+    release: bool,
+}
+
+impl HandleToolHandler {
+    /// The `read_handle` tool, for the agent named `agent`.
+    #[must_use]
+    pub fn read(kernel: Arc<Kernel>, agent: impl Into<String>) -> Self {
+        Self {
+            kernel,
+            agent: agent.into(),
+            release: false,
+        }
+    }
+
+    /// The `release_handle` tool, for the agent named `agent`.
+    #[must_use]
+    pub fn release(kernel: Arc<Kernel>, agent: impl Into<String>) -> Self {
+        Self {
+            kernel,
+            agent: agent.into(),
+            release: true,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ToolHandler for HandleToolHandler {
+    async fn execute(&self, args: serde_json::Value) -> McpResult<ToolCallResult> {
+        #[derive(Deserialize)]
+        struct HandleArgs {
+            handle: serde_json::Value,
+            #[serde(default)]
+            agent_id: String,
+        }
+
+        let params: HandleArgs =
+            serde_json::from_value(args).map_err(|e| McpError::InvalidParams(e.to_string()))?;
+        let failed = |text: String| {
+            Ok(ToolCallResult {
+                content: vec![ContentItem::Text { text }],
+                is_error: true,
+            })
+        };
+        if let Err(text) = check_claimed_agent(&self.agent, &params.agent_id) {
+            return failed(text);
+        }
+        let id = match &params.handle {
+            serde_json::Value::String(id) => id.clone(),
+            other => match ifc::handle_id(other) {
+                Some(id) => id,
+                None => {
+                    return Err(McpError::InvalidParams(format!(
+                        "handle must be a handle, {{\"{}\": id}}, or its id",
+                        ifc::HANDLE_KEY
+                    )))
+                }
+            },
+        };
+
+        let agent = mcp_agent_id(&self.agent);
+        let body = if self.release {
+            let released = self.kernel.release_handle(&agent, &id).await;
+            serde_json::json!({ "released": released })
+        } else {
+            match self.kernel.read_handle(&agent, &id).await {
+                Ok(read) => {
+                    let (value, label) = read.into_parts();
+                    serde_json::json!({ "value": value, "label": label })
+                }
+                Err(KernelError::PolicyViolation { reason, .. }) => return failed(reason),
+                Err(e) => return failed(e.to_string()),
+            }
+        };
+        Ok(ToolCallResult {
+            content: vec![ContentItem::Text {
+                text: serde_json::to_string_pretty(&body)?,
+            }],
+            is_error: false,
+        })
+    }
+
+    fn definition(&self) -> McpTool {
+        let (name, description) = if self.release {
+            (
+                "release_handle",
+                "Drop a value the kernel holds for this agent; later calls naming its handle are refused",
+            )
+        } else {
+            (
+                "read_handle",
+                "Read a value the kernel holds for this agent; the agent's information-flow label rises by the value's label",
+            )
+        };
+        McpTool {
+            name: name.to_string(),
+            description: description.to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "handle": {
+                        "description": "The handle, {\"$vak_handle\": id}, or its id",
+                        "type": ["object", "string"]
+                    }
+                },
+                "required": ["handle"]
             }),
         }
     }
@@ -993,6 +1157,10 @@ pub async fn create_vak_mcp_server(kernel: Arc<Kernel>) -> McpServer {
 /// Create a fully configured MCP server with VAK tools, acting for the
 /// agent named `agent` (a UUID, or a name mapped by [`mcp_agent_id`]).
 ///
+/// With `policy.labels.enabled`, it also offers `read_handle` and
+/// `release_handle` ([`HandleToolHandler`]) for values `execute_skill`
+/// holds.
+///
 /// The agent is bound to the server, and so to the one client a stdio
 /// server talks to: tool calls can't choose another. Start one server per
 /// agent.
@@ -1004,9 +1172,21 @@ pub async fn create_vak_mcp_server_for_agent(kernel: Arc<Kernel>, agent: &str) -
     server
         .register_tool_handler(Arc::new(VerifyPlanToolHandler::new(agent)))
         .await;
+    let holds_values = kernel.config().policy.labels.enabled;
     server
-        .register_tool_handler(Arc::new(ExecuteSkillToolHandler::for_agent(kernel, agent)))
+        .register_tool_handler(Arc::new(ExecuteSkillToolHandler::for_agent(
+            kernel.clone(),
+            agent,
+        )))
         .await;
+    if holds_values {
+        server
+            .register_tool_handler(Arc::new(HandleToolHandler::read(kernel.clone(), agent)))
+            .await;
+        server
+            .register_tool_handler(Arc::new(HandleToolHandler::release(kernel, agent)))
+            .await;
+    }
 
     // Register VAK resources
     server

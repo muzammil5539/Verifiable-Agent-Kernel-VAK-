@@ -236,3 +236,156 @@ async fn a_rename_cannot_shed_the_agents_budget() {
         assert!(is_error, "{text}");
     }
 }
+
+/// The names of the server's tools.
+async fn tool_names(server: &McpServer) -> Vec<String> {
+    let response = server
+        .handle_request(JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: serde_json::json!(1),
+            method: "tools/list".to_string(),
+            params: serde_json::json!({}),
+        })
+        .await;
+    response.result.unwrap()["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn labelled() -> KernelConfig {
+    let mut config = KernelConfig::default();
+    config.policy.labels.enabled = true;
+    config
+}
+
+/// With labels on, `hold: true` keeps the result in the kernel and answers
+/// with a handle (ADR 0028). The agent stays trusted until it reads the
+/// value; a handle in a later call's input reaches the skill as the value.
+#[tokio::test]
+async fn a_held_result_is_a_handle_the_agent_can_pass_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kernel, server) = server_with(dir.path(), labelled()).await;
+    let agent = mcp_agent_id("claude-desktop");
+    assert!(tool_names(&server)
+        .await
+        .contains(&"read_handle".to_string()));
+
+    let (text, is_error) = execute_skill(
+        &server,
+        serde_json::json!({"skill_id": "wasm_echo", "input": {"page": "text"}, "hold": true}),
+    )
+    .await;
+    assert!(!is_error, "{text}");
+    let held: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let handle = held["result"].clone();
+    let id = handle["$vak_handle"].as_str().unwrap().to_string();
+    assert_eq!(
+        held["label"]["integrity"], "untrusted",
+        "a skill not listed in sources is untrusted"
+    );
+    assert!(kernel
+        .context_label(&agent)
+        .await
+        .unwrap_or_default()
+        .is_trusted());
+
+    let (text, is_error) = execute_skill(
+        &server,
+        serde_json::json!({"skill_id": "wasm_echo", "input": {"quote": handle}}),
+    )
+    .await;
+    assert!(!is_error, "{text}");
+    let used: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        used["result"],
+        serde_json::json!({"quote": {"page": "text"}})
+    );
+    assert_eq!(used["label"]["integrity"], "untrusted");
+
+    // read_handle takes the handle or its id, and raises the agent's label.
+    for handle in [handle.clone(), serde_json::json!(id)] {
+        let (text, is_error) = call_tool(
+            &server,
+            "read_handle",
+            serde_json::json!({"handle": handle}),
+        )
+        .await;
+        assert!(!is_error, "{text}");
+        let read: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(read["value"], serde_json::json!({"page": "text"}));
+    }
+    assert!(!kernel.context_label(&agent).await.unwrap().is_trusted());
+
+    // Released, it's gone.
+    let release = |handle: serde_json::Value| {
+        let server = &server;
+        async move {
+            let (text, is_error) = call_tool(
+                server,
+                "release_handle",
+                serde_json::json!({"handle": handle}),
+            )
+            .await;
+            assert!(!is_error, "{text}");
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()["released"].clone()
+        }
+    };
+    assert_eq!(release(handle.clone()).await, true);
+    assert_eq!(release(serde_json::json!(id)).await, false);
+    let (text, is_error) =
+        call_tool(&server, "read_handle", serde_json::json!({"handle": id})).await;
+    assert!(is_error, "{text}");
+    let (text, is_error) = execute_skill(
+        &server,
+        serde_json::json!({"skill_id": "wasm_echo", "input": {"quote": handle}}),
+    )
+    .await;
+    assert!(is_error, "{text}");
+}
+
+/// A handle tool acts for the server's agent; naming another is refused.
+#[tokio::test]
+async fn a_handle_tool_cannot_be_used_as_another_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_kernel, server) = server_with(dir.path(), labelled()).await;
+    let (text, is_error) = call_tool(
+        &server,
+        "read_handle",
+        serde_json::json!({"handle": "h-1", "agent_id": "someone-else"}),
+    )
+    .await;
+    assert!(is_error && text.contains("is refused"), "{text}");
+}
+
+/// With labels off there are no handle tools and nothing is held.
+#[tokio::test]
+async fn with_labels_off_nothing_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kernel, server) = server(dir.path()).await;
+    let names = tool_names(&server).await;
+    assert!(!names.contains(&"read_handle".to_string()), "{names:?}");
+    assert!(!names.contains(&"release_handle".to_string()), "{names:?}");
+
+    let (text, is_error) = execute_skill(
+        &server,
+        serde_json::json!({"skill_id": "wasm_echo", "input": {}, "hold": true}),
+    )
+    .await;
+    assert!(is_error && text.contains("labels are off"), "{text}");
+    assert!(
+        kernel.get_audit_log().await.is_empty(),
+        "nothing ran or was recorded"
+    );
+
+    let (text, is_error) = execute_skill(
+        &server,
+        serde_json::json!({"skill_id": "wasm_echo", "input": {}}),
+    )
+    .await;
+    assert!(!is_error, "{text}");
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(answer.get("label").is_none());
+}
