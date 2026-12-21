@@ -17,9 +17,12 @@ name = "vak"
 path = "src/main.rs"
 
 [features]
-default = ["mcp"]
+default = ["mcp", "registry"]
 # `vak mcp`: the kernel's MCP server over stdio (vak's `integrations`).
 mcp = ["vak/integrations"]
+# `vak registry` and `vak skill`: keep, serve and install from a skill
+# registry (vak's `registry-server`).
+registry = ["vak/registry-server"]
 # Cedar policies (`policy.format: cedar`).
 cedar = ["vak/cedar"]
 
