@@ -26,6 +26,7 @@
 pub mod a2a;
 pub mod consensus;
 pub mod messages;
+pub mod quorum;
 pub mod router;
 pub mod sycophancy;
 pub mod voting;
@@ -46,6 +47,12 @@ pub use voting::{
 pub use router::{
     ProtocolRouter, RouterConfig, RoutingDecision, RoutingError, TaskCharacteristics,
     TaskComplexity, Topology, TopologySelection,
+};
+
+// Quorum exports
+pub use quorum::{
+    call_digest, QuorumBook, QuorumConfig, QuorumDecision, QuorumGuard, QuorumRule, QuorumTally,
+    QuorumVote,
 };
 
 // Messages exports
