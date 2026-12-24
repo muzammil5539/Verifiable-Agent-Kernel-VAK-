@@ -101,6 +101,8 @@ async fn a_rule_refuses_a_call_the_policy_allowed() {
         reason.contains("RULE_001_CRITICAL_DELETE") && reason.contains("RULE_006_SYSTEM_PATH"),
         "{reason}"
     );
+    // The reason is logged, so it says what the rules forbid, not the target.
+    assert!(!reason.contains("shadow"), "{reason}");
     let log = kernel.get_audit_log().await;
     let entry = log.last().unwrap();
     assert!(matches!(

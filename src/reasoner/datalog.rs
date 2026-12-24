@@ -1628,9 +1628,25 @@ impl DatalogGuard {
         let check = engine.verify(&plan, &agent, &earlier);
         let verdict = match check.verdict {
             SafetyVerdict::Violation(violations) => {
+                // A violation's description may quote the target, which is an
+                // argument, and this reason goes into the audit log. So say
+                // what the rule forbids instead. Only the input limit has no
+                // rule of its own, and its description holds no arguments.
                 let mut rules: Vec<String> = violations
                     .iter()
-                    .map(|v| format!("{} ({})", v.rule_id, v.description))
+                    .map(|v| {
+                        let text = BUILTIN_RULES
+                            .iter()
+                            .find(|rule| rule.id == v.rule_id)
+                            .map(|rule| rule.description)
+                            .or_else(|| {
+                                let mut custom = engine.rules.iter();
+                                let rule = custom.find(|rule| rule.id == v.rule_id);
+                                rule.map(|rule| rule.description.as_str())
+                            })
+                            .unwrap_or(v.description.as_str());
+                        format!("{} ({text})", v.rule_id)
+                    })
                     .collect();
                 rules.dedup();
                 GuardVerdict::deny(format!("datalog: {}", rules.join("; ")))

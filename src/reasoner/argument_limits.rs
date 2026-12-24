@@ -444,12 +444,17 @@ impl ArgumentLimitGuard {
         for constraint in constraints {
             match self.verifier.verify(constraint, &context) {
                 Ok(result) if result.is_satisfied() => {}
-                Ok(result) => {
-                    let why = result
-                        .counterexample
-                        .as_ref()
-                        .map_or_else(|| "not met".to_string(), |ce| ce.explanation.clone());
-                    return deny(format!("'{}': {why}", constraint.name));
+                // Not the verifier's explanation: it quotes the arguments,
+                // and this reason goes into the audit log as it stands.
+                Ok(_) => {
+                    let mut read = BTreeSet::new();
+                    fields_read(&constraint.kind, &mut read);
+                    let read: Vec<String> = read.iter().map(|f| format!("'{f}'")).collect();
+                    return deny(format!(
+                        "'{}' is not met by {}",
+                        constraint.name,
+                        read.join(", ")
+                    ));
                 }
                 Err(e) => return deny(format!("'{}': {e}", constraint.name)),
             }
@@ -559,6 +564,32 @@ tools:
         }
         let listed = json!({ "command": ["rm"], "resource": "/tmp" });
         assert!(denied(g.decide("shell_run", &listed)).contains("no_rm"));
+    }
+
+    #[test]
+    fn a_refusal_names_the_limit_and_not_the_arguments() {
+        let g = guard(LIMITS);
+        for (tool, args, secret) in [
+            (
+                "transfer_funds",
+                json!({ "amount": 987_654, "currency": "USD", "resource": "/" }),
+                "987654",
+            ),
+            (
+                "transfer_funds",
+                json!({ "amount": 5, "currency": "hunter2", "resource": "/" }),
+                "hunter2",
+            ),
+            (
+                "shell_run",
+                json!({ "command": "ls", "resource": "/etc/hunter2" }),
+                "hunter2",
+            ),
+        ] {
+            let why = denied(g.decide(tool, &args));
+            assert!(why.contains("is not met by '"), "{why}");
+            assert!(!why.contains(secret), "{why}");
+        }
     }
 
     #[test]
