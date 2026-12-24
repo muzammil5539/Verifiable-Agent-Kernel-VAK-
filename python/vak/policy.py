@@ -40,7 +40,8 @@ in your own code::
 from __future__ import annotations
 
 import fnmatch
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from typing import Any
 
@@ -138,41 +139,82 @@ class PolicyCondition:
             context: The request context with attribute values.
 
         Returns:
-            True if the condition is satisfied.
+            True only if the condition is known to be satisfied. A condition
+            that can't be checked is not, see :meth:`check`.
         """
-        actual = context.get(self.attribute)
-        op = self.operator
+        return self.check(context) is True
 
+    def check(self, context: dict[str, Any]) -> bool | None:
+        """Check this condition, saying so when it can't be checked.
+
+        Args:
+            context: The request context with attribute values.
+
+        Returns:
+            True or False, or None when there is no answer: the attribute is
+            missing, the operator is unknown, or the types don't compare.
+        """
+        op = self.operator
         if op == "exists":
             return self.attribute in context
-        if actual is None:
-            return False
 
-        if op == "equals":
-            return actual == self.value
-        if op == "not_equals":
-            return actual != self.value
-        if op == "contains":
-            return self.value in actual if isinstance(actual, (str, list)) else False
-        if op == "not_contains":
-            return self.value not in actual if isinstance(actual, (str, list)) else True
-        if op == "starts_with":
-            return str(actual).startswith(str(self.value))
-        if op == "ends_with":
-            return str(actual).endswith(str(self.value))
-        if op == "greater_than":
-            return actual > self.value
-        if op == "less_than":
-            return actual < self.value
-        if op == "in":
-            return actual in self.value if isinstance(self.value, (list, set, tuple)) else False
-        if op == "not_in":
-            return actual not in self.value if isinstance(self.value, (list, set, tuple)) else True
-        if op == "regex":
-            import re
-            return bool(re.search(str(self.value), str(actual)))
+        actual = context.get(self.attribute)
+        if actual is None or _is_nan(actual) or _is_nan(self.value):
+            return None
 
-        return False
+        expected = self.value
+        collection = (list, tuple, set, frozenset)
+
+        if op in ("equals", "not_equals"):
+            if _kind(actual) != _kind(expected):
+                return None
+            return bool((actual == expected) == (op == "equals"))
+        if op in ("contains", "not_contains"):
+            if isinstance(actual, str):
+                if not isinstance(expected, str):
+                    return None
+            elif not isinstance(actual, collection):
+                return None
+            elif actual and _kind(expected) not in {_kind(item) for item in actual}:
+                return None
+            return (expected in actual) == (op == "contains")
+        if op in ("in", "not_in"):
+            if not isinstance(expected, collection):
+                return None
+            if expected and _kind(actual) not in {_kind(item) for item in expected}:
+                return None
+            return (actual in list(expected)) == (op == "in")
+        if op in ("starts_with", "ends_with", "regex"):
+            if not isinstance(actual, str) or not isinstance(expected, str):
+                return None
+            if op == "starts_with":
+                return actual.startswith(expected)
+            if op == "ends_with":
+                return actual.endswith(expected)
+            try:
+                return re.search(expected, actual) is not None
+            except re.error:
+                return None
+        if op in ("greater_than", "less_than"):
+            kind = _kind(actual)
+            if kind != _kind(expected) or kind not in ("number", "str"):
+                return None
+            return bool(actual > expected if op == "greater_than" else actual < expected)
+
+        return None
+
+
+def _kind(value: Any) -> str:
+    """The family of types a value can be compared within."""
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    return type(value).__name__
+
+
+def _is_nan(value: Any) -> bool:
+    return isinstance(value, float) and value != value
 
 
 @dataclass
@@ -226,6 +268,14 @@ class PolicyRule:
     priority: int = 0
     description: str = ""
 
+    def __post_init__(self) -> None:
+        # The engine only acts on these two. A rule with any other effect
+        # would be silently ignored, which for a forbid rule means allowed.
+        if self.effect not in ("permit", "forbid"):
+            raise ValueError(
+                f"Rule '{self.id}': effect must be 'permit' or 'forbid', not {self.effect!r}"
+            )
+
     def matches(
         self,
         role: str,
@@ -242,7 +292,9 @@ class PolicyRule:
             context: Additional context for condition evaluation.
 
         Returns:
-            True if all patterns and conditions match.
+            True if the patterns match and the conditions hold. A condition
+            that can't be checked counts against the request: it holds for a
+            forbid rule and not for a permit rule.
         """
         context = context or {}
 
@@ -253,7 +305,10 @@ class PolicyRule:
         if not fnmatch.fnmatch(resource, self.resource):
             return False
 
-        return all(cond.evaluate(context) for cond in self.conditions)
+        results = (cond.check(context) for cond in self.conditions)
+        if self.effect == "permit":
+            return all(result is True for result in results)
+        return all(result is not False for result in results)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize this rule to a dictionary."""
@@ -280,7 +335,14 @@ class PolicyRule:
 
         Returns:
             A PolicyRule instance.
+
+        Raises:
+            ValueError: If a rule or condition has a key that isn't one of
+                its fields, since a misspelt one would be dropped.
         """
+        _refuse_unknown_keys(data, {f.name for f in fields(cls)})
+        for c in data.get("conditions", []):
+            _refuse_unknown_keys(c, {f.name for f in fields(PolicyCondition)})
         conditions = [
             PolicyCondition(
                 attribute=c["attribute"],
@@ -299,6 +361,12 @@ class PolicyRule:
             priority=data.get("priority", 0),
             description=data.get("description", ""),
         )
+
+
+def _refuse_unknown_keys(data: dict[str, Any], known: set[str]) -> None:
+    unknown = sorted(set(data) - known)
+    if unknown:
+        raise ValueError(f"Unknown keys in policy rule: {', '.join(unknown)}")
 
 
 # =============================================================================

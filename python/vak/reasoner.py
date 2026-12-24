@@ -63,6 +63,12 @@ class SafetyAction(Enum):
     REQUIRE_APPROVAL = "require_approval"
 
 
+def _as_list(value: Any) -> list[Any]:
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return list(value)
+    return [value]
+
+
 @dataclass
 class Constraint:
     """A formal constraint that limits agent behavior.
@@ -129,7 +135,7 @@ class Constraint:
 
         if self.kind == "forbidden_files":
             target = context.get("target_file", "")
-            forbidden = self.value if isinstance(self.value, list) else [self.value]
+            forbidden = _as_list(self.value)
             violated = target in forbidden
             return ConstraintResult(
                 constraint_name=self.name,
@@ -139,7 +145,7 @@ class Constraint:
 
         if self.kind == "allowed_actions":
             action = context.get("action", "")
-            allowed = self.value if isinstance(self.value, list) else [self.value]
+            allowed = _as_list(self.value)
             passed = action in allowed
             return ConstraintResult(
                 constraint_name=self.name,
@@ -149,7 +155,7 @@ class Constraint:
 
         if self.kind == "blocked_actions":
             action = context.get("action", "")
-            blocked = self.value if isinstance(self.value, list) else [self.value]
+            blocked = _as_list(self.value)
             violated = action in blocked
             return ConstraintResult(
                 constraint_name=self.name,
@@ -175,8 +181,13 @@ class Constraint:
                 message=f"Token limit exceeded: {used}/{self.value}" if not passed else "",
             )
 
-        # Custom constraints always pass (user implements logic externally)
-        return ConstraintResult(constraint_name=self.name, passed=True)
+        # A constraint nothing here can check has not been met. To check a kind
+        # of your own, subclass Constraint and override this method.
+        return ConstraintResult(
+            constraint_name=self.name,
+            passed=False,
+            message=f"Constraint kind '{self.kind}' can't be checked",
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary."""

@@ -305,7 +305,7 @@ These run in Python, in your process, and the kernel doesn't consult them:
 - **Voting:** `create_voting_session`, `cast_vote` (quadratic cost: weight
   squared), `tally_votes` and `detect_sycophancy`.
 - **`vak.policy.PolicyEngine` and `vak.reasoner.ReasonerConfig`:** standalone
-  evaluators.
+  evaluators. Both fail closed: what they can't check is not passed.
 
 Use them as utilities. They are not covered by the audit log or by policy.
 
