@@ -117,17 +117,10 @@ These hold in 0.4.0 and on `main`.
   each one.
 - **YAML rules can't read tool arguments.** They see the agent, the tool's
   name and attributes, and labels. Use Cedar for per-tool argument checks.
-- **Python `execute_tool` wraps its arguments.** A tool receives
-  `{"action": ..., "params": ...}`, which the built-in `calculator` doesn't
-  accept, so it fails from Python. `echo`, host tools and skills written for
-  that shape work.
-- **Python `from_config` with the default memory limit can't run tools.**
-  A config file without `resources.max_memory_mb` gives skills 256 MiB, but
-  `AgentConfig.memory_limit_bytes` defaults to 128 MiB, and `execute_tool`
-  refuses a call whose limit is below the kernel's. Set
-  `resources.max_memory_mb: 128` in the file, or pass a larger
-  `memory_limit_bytes`. On `main`, the same setup still refuses calls to
-  built-in tools and Python functions.
+- **Python `calculator` and `from_config`, in 0.4.0.** `execute_tool` wraps
+  every tool's arguments, so the built-in `calculator` and `data_processor`
+  fail from Python. And a config file without `resources.max_memory_mb`
+  refuses every call: set it to 128. Both are fixed on `main`.
 - **`require_registered_agents` and the `vak` command.** The command
   registers no agents, so with this setting on it refuses every call.
 - **`vak check` decides from the rules alone.** It doesn't run guards, so a

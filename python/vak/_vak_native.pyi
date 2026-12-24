@@ -289,7 +289,7 @@ class Kernel:
         action: str,
         params: Dict[str, Any],
         timeout_ms: int,
-        memory_limit: int,
+        memory_limit: Optional[int],
         label: Optional[Dict[str, Any]] = None,
         hold: bool = False,
     ) -> Dict[str, Any]:
@@ -300,7 +300,9 @@ class Kernel:
         the decision before the tool runs and the outcome after, and the
         call stops at ``timeout_ms`` or the kernel's own limit, whichever is
         sooner (a registered Python function can't be stopped, so it has
-        neither). A WASM skill runs under ``memory_limit`` when it is tighter
+        neither). The built-in ``calculator`` and ``data_processor`` get
+        ``params`` with ``action`` added as their ``operation`` or ``action``;
+        every other tool gets ``{"action": ..., "params": ...}``. A WASM skill runs under ``memory_limit`` when it is tighter
         than the kernel's limit. With ``policy.labels.enabled``, ``label``
         declares the label of data the kernel never returned (any of
         ``integrity``, ``readers`` and ``sources``). With ``hold``, the

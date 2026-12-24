@@ -313,7 +313,9 @@ class VakKernel:
         applied, so ``execute_tool`` can still refuse a call this allows.
         ``execute_tool`` sends a tool
         ``{"action": ..., "params": ...}``; to ask about exactly that call,
-        pass those as ``context``.
+        pass those as ``context``. The built-in ``calculator`` and
+        ``data_processor`` get the parameters themselves, with the action as
+        their ``operation`` or ``action``.
 
         The kernel's policy comes from its configuration: the
         ``KernelConfig`` security and policy settings, or the config file.
@@ -412,7 +414,8 @@ class VakKernel:
         Args:
             agent_id: The ID of the agent making the request.
             tool_id: The ID of the tool to execute.
-            action: The action/method to invoke on the tool.
+            action: The action/method to invoke on the tool. For the built-in
+                ``calculator`` and ``data_processor``, the operation.
             parameters: Input parameters for the tool.
             timeout_ms: Time limit; applies when tighter than the kernel's.
                 A Python function can't be interrupted, so it has none.
@@ -457,7 +460,9 @@ class VakKernel:
             raise ToolExecutionError(tool_id, "no kernel is available to run it; nothing ran")
 
         agent = self._registered_agents[agent_id]
-        memory_limit = memory_limit_bytes or agent.memory_limit_bytes
+        memory_limit = (
+            agent.memory_limit_bytes if memory_limit_bytes is None else memory_limit_bytes
+        )
         try:
             result = self._native_kernel.execute_tool(
                 tool_id, agent_id, action, parameters or {}, timeout_ms, memory_limit,

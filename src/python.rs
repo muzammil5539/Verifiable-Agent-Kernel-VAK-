@@ -417,6 +417,34 @@ fn native_kernel(config: KernelConfig) -> PyResult<(Arc<tokio::runtime::Runtime>
     Ok((Arc::new(runtime), Arc::new(kernel)))
 }
 
+/// The parameters a tool gets from `execute_tool`. The built-in `calculator`
+/// and `data_processor` read their arguments at the top level, with `action`
+/// as the calculator's `operation` and the data processor's `action`. Every
+/// other tool gets `{"action": ..., "params": ...}`.
+#[cfg(feature = "python")]
+fn tool_parameters(
+    tool: &str,
+    action: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let key = match tool {
+        "calculator" => "operation",
+        "data_processor" => "action",
+        _ => return Ok(serde_json::json!({"action": action, "params": params})),
+    };
+    let serde_json::Value::Object(mut params) = params else {
+        return Err("params must be a dict".to_string());
+    };
+    let action = serde_json::Value::from(action);
+    if params.get(key).is_some_and(|given| *given != action) {
+        return Err(format!(
+            "{tool}: params['{key}'] differs from the call's action"
+        ));
+    }
+    params.insert(key.to_string(), action);
+    Ok(serde_json::Value::Object(params))
+}
+
 /// Calls a tool registered from Python with `params` as keyword arguments,
 /// and converts what it returns to JSON. A Python exception, or a result
 /// that isn't JSON-like, is the call's error message.
@@ -887,7 +915,7 @@ impl PyKernel {
         action: &str,
         params: Bound<'py, PyDict>,
         timeout_ms: u64,
-        memory_limit: u64,
+        memory_limit: Option<u64>,
         label: Option<Bound<'py, PyDict>>,
         hold: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
@@ -910,11 +938,9 @@ impl PyKernel {
         }
 
         let params_val = py_to_json(params.as_any().clone())?;
-        let mut request = ToolRequest::new(
-            tool_id,
-            serde_json::json!({"action": action, "params": params_val}),
-        )
-        .with_timeout(timeout_ms);
+        let parameters =
+            tool_parameters(tool_id, action, params_val).map_err(PyValueError::new_err)?;
+        let mut request = ToolRequest::new(tool_id, parameters).with_timeout(timeout_ms);
         // Only a limit tighter than the kernel's changes anything. The kernel
         // holds a WASM skill to it and refuses it for a tool that runs in its
         // own process, where no per-call limit can hold.
@@ -924,8 +950,8 @@ impl PyKernel {
             .resources
             .max_memory_mb
             .saturating_mul(1024 * 1024);
-        if memory_limit < kernel_bytes {
-            request = request.with_memory_limit(memory_limit);
+        if let Some(limit) = memory_limit.filter(|limit| *limit < kernel_bytes) {
+            request = request.with_memory_limit(limit);
         }
 
         // Release the GIL while the tool runs.

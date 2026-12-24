@@ -76,3 +76,40 @@ def test_a_python_function_is_not_reported_failed_while_it_runs():
     assert result["success"] is True, result["error"]
     assert result["result"] == "done"
     assert finished == [True]
+
+
+def test_the_built_in_calculator_and_data_processor_run(native):
+    # Both read their arguments at the top level, not under "params".
+    result = native.execute_tool(
+        "calculator", "agent-1", "add", {"operands": [1, 2]}, 5000, None
+    )
+    assert result["success"] is True, result["error"]
+    assert result["result"]["result"] == 3
+
+    result = native.execute_tool(
+        "data_processor", "agent-1", "count", {"data": [1, 2, 3]}, 5000, None
+    )
+    assert result["success"] is True, result["error"]
+    assert result["result"]["count"] == 3
+
+    with pytest.raises(ValueError, match="operation"):
+        native.execute_tool(
+            "calculator",
+            "agent-1",
+            "add",
+            {"operation": "divide", "operands": [1, 2]},
+            5000,
+            None,
+        )
+
+
+def test_a_config_file_with_the_default_memory_runs_built_ins(tmp_path):
+    # resources.max_memory_mb defaults to 256, above the SDK's old 128 MiB
+    # agent default, which then counted as a tighter limit and was refused.
+    from vak import AgentConfig, VakKernel
+
+    path = tmp_path / "vak.yaml"
+    path.write_text("security:\n  allowed_tools: [echo]\n")
+    kernel = VakKernel.from_config(path)
+    kernel.register_agent(AgentConfig(agent_id="a", name="A"))
+    assert kernel.execute_tool("a", "echo", "say").success is True

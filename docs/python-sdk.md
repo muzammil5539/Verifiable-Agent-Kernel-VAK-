@@ -70,7 +70,8 @@ kernel = VakKernel.from_config("vak.yaml")
 
 In 0.4.0, a file that leaves `resources.max_memory_mb` at its default of 256
 makes `execute_tool` refuse every call, because each agent's
-`memory_limit_bytes` defaults to 128 MiB. Add this to the file:
+`memory_limit_bytes` defaults to 128 MiB (fixed on `main`, unreleased, where
+it defaults to no limit). With 0.4.0, add this to the file:
 
 ```yaml
 resources:
@@ -156,8 +157,10 @@ See [Writing policies](policies.md) for the rule language.
 ## How `execute_tool` runs a tool
 
 - The tool receives `{"action": action, "params": parameters}`, the shape WASM
-  skills take. Built-in tools that read top-level arguments, such as
-  `calculator`, fail from Python for this reason; `echo` works.
+  skills take. On `main` (unreleased), the built-in `calculator` and
+  `data_processor` get `parameters` with `action` added as their `operation`
+  or `action` instead: `execute_tool("a", "calculator", "add",
+  {"operands": [1, 2]})`. In 0.4.0 those two fail from Python; `echo` works.
 - The kernel's policy decides, and its log records the decision before the
   tool runs and the outcome after. `response.receipt` names both entries and
   a signed tree head.

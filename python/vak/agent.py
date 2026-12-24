@@ -43,7 +43,10 @@ class AgentConfig:
         capabilities: List of capabilities this agent has.
         allowed_tools: List of tool IDs this agent can access.
         policy_overrides: Agent-specific policy configurations.
-        memory_limit_bytes: Maximum memory allocation for this agent.
+        memory_limit_bytes: A memory limit on this agent's calls, tighter
+            than the kernel's. Only a WASM skill can be held to one, so a
+            built-in tool or a Python function refuses it. None sets no limit
+            of the agent's own.
         max_concurrent_requests: Maximum parallel tool executions.
         trusted: Whether this agent has elevated trust level.
         metadata: Additional configuration data.
@@ -56,7 +59,7 @@ class AgentConfig:
     capabilities: list[str] = field(default_factory=list)
     allowed_tools: list[str] = field(default_factory=list)
     policy_overrides: dict[str, Any] = field(default_factory=dict)
-    memory_limit_bytes: int = 128 * 1024 * 1024  # 128 MB default
+    memory_limit_bytes: int | None = None
     max_concurrent_requests: int = 10
     trusted: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
