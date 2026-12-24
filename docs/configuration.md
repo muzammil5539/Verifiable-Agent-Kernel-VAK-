@@ -66,7 +66,7 @@ resources:
 | `trusted_skill_keys` | `[]` | Ed25519 public keys (hex) whose signatures the kernel accepts on skills. |
 | `allow_unsigned_skills` | `false` | Load unsigned skills. For development only. |
 | `enable_sandboxing` | `true` | Recorded as a constraint on allowed decisions. Skills always run in the sandbox; this doesn't turn it off. |
-| `require_signed_requests` | `false` | Not used yet. |
+| `require_signed_requests` | `false` | Signatures aren't checked yet. `true` refuses to start (on `main`; 0.4.0 accepts it and ignores it). |
 
 ## `audit`
 
@@ -79,7 +79,7 @@ whatever these settings say.
 | `format` | `jsonl` | `jsonl` (one entry per line, flushed on every record) or `sqlite`. |
 | `enabled` | `true` | Reported in status. The kernel records either way. |
 | `log_level`, `include_bodies` | | Not used yet. |
-| `max_log_size_bytes`, `retention_count` | | Not applied. The log is append-only and never rotated, because rotating would break its proofs. |
+| `max_log_size_bytes`, `retention_count` | | Not supported. The log is append-only and never rotated, because rotating would break its proofs. Changing either refuses to start (on `main`; 0.4.0 ignores them). |
 
 The signing key for tree heads is passed separately: `vak run --key FILE` and
 `vak mcp --key FILE`, or `KernelBuilder` in Rust. Without one, a new key is

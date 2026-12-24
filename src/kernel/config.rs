@@ -136,7 +136,39 @@ impl KernelConfig {
     ///   `experimental`
     /// - a `security.tool_memory_limit_bytes` tool pattern is malformed, or
     ///   its limit is 0
+    /// - `security.require_signed_requests` is on: request signatures aren't
+    ///   checked, so the kernel won't start as if they were
+    /// - `audit.max_log_size_bytes` or `audit.retention_count` differs from
+    ///   its default: the audit log is never trimmed
     pub fn validate(&self) -> Result<(), KernelError> {
+        if self.security.require_signed_requests {
+            return Err(KernelError::InvalidConfiguration {
+                message: "security.require_signed_requests is on, but VAK doesn't check request \
+                          signatures yet and would accept unsigned requests; remove the setting"
+                    .to_string(),
+            });
+        }
+
+        for (key, changed) in [
+            (
+                "audit.max_log_size_bytes",
+                self.audit.max_log_size_bytes != default_max_log_size(),
+            ),
+            (
+                "audit.retention_count",
+                self.audit.retention_count != default_log_retention(),
+            ),
+        ] {
+            if changed {
+                return Err(KernelError::InvalidConfiguration {
+                    message: format!(
+                        "{key} is set, but the audit log is never rotated or trimmed (that would \
+                         break its proofs); remove the setting"
+                    ),
+                });
+            }
+        }
+
         for (pattern, bytes) in &self.security.tool_memory_limit_bytes {
             validate_tool_pattern(pattern)
                 .and_then(|()| {
@@ -498,7 +530,8 @@ pub struct SecurityConfig {
     #[serde(default = "default_true")]
     pub enable_sandboxing: bool,
 
-    /// Whether to require signed tool requests.
+    /// Reserved: request signatures aren't checked yet, so turning this on
+    /// fails validation rather than accept unsigned requests.
     #[serde(default)]
     pub require_signed_requests: bool,
 
@@ -628,12 +661,13 @@ pub struct AuditConfig {
     #[serde(default)]
     pub include_bodies: bool,
 
-    /// Not applied to the kernel's audit log, which is append-only: deleting
-    /// old entries would invalidate the proofs already handed out for them.
+    /// Not supported: the kernel's audit log is append-only, because
+    /// deleting old entries would invalidate the proofs already handed out
+    /// for them. Changing it from the default fails validation.
     #[serde(default = "default_max_log_size")]
     pub max_log_size_bytes: u64,
 
-    /// Not applied to the kernel's audit log; see `max_log_size_bytes`.
+    /// Not supported; see `max_log_size_bytes`.
     #[serde(default = "default_log_retention")]
     pub retention_count: u32,
 }
@@ -1058,6 +1092,29 @@ mod tests {
             ..KernelConfig::default()
         };
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn settings_the_kernel_cannot_honour_are_refused() {
+        let message = |config: &KernelConfig| config.validate().unwrap_err().to_string();
+
+        let mut config = KernelConfig::default();
+        config.security.require_signed_requests = true;
+        assert!(message(&config).contains("security.require_signed_requests"));
+
+        let mut config = KernelConfig::default();
+        config.audit.max_log_size_bytes = 1024;
+        assert!(message(&config).contains("audit.max_log_size_bytes"));
+
+        let mut config = KernelConfig::default();
+        config.audit.retention_count = 1;
+        assert!(message(&config).contains("audit.retention_count"));
+
+        // Writing out the defaults changes nothing, so it is accepted.
+        let mut config = KernelConfig::default();
+        config.audit.max_log_size_bytes = default_max_log_size();
+        config.audit.retention_count = default_log_retention();
+        assert!(config.validate().is_ok());
     }
 
     #[test]

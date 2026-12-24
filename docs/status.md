@@ -106,12 +106,14 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
 
 These hold in 0.4.0 and on `main`.
 
-- **The audit log grows without limit.** `audit.max_log_size_bytes` and
-  `audit.retention_count` are read but not applied, and the kernel keeps every
-  entry in memory as well as on disk. Plan for restarts on long-running
-  deployments.
-- **Some settings are accepted but unused.** `security.require_signed_requests`,
-  `audit.log_level`, `audit.include_bodies`, `policy.enable_caching`,
+- **The audit log grows without limit.** The kernel keeps every entry in
+  memory as well as on disk, and reads the whole log back when it opens it, so
+  memory use and start-up time grow with the log. Nothing rotates it:
+  `audit.max_log_size_bytes` and `audit.retention_count` do nothing in 0.4.0
+  and are refused on `main`. To start a new log, stop the kernel, keep the old
+  file as evidence and point `audit.log_path` at a new one.
+- **Some settings are accepted but unused.** `security.require_signed_requests`
+  (refused on `main`), `audit.log_level`, `audit.include_bodies`, `policy.enable_caching`,
   `policy.cache_ttl_seconds` and the `resources` limits other than
   `max_memory_mb` change nothing yet. [Configuration](configuration.md) marks
   each one.

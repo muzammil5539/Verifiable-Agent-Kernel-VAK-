@@ -221,8 +221,10 @@ These exist but don't protect you yet. See [Status](status.md) for the full
 list.
 
 - **Zero-knowledge proofs** (`experimental-zk`): not a sound proof system.
-- **`security.require_signed_requests`**, `resources.max_cpu_time_ms`,
-  `max_connections` and the request and response size limits: not used yet.
+- **`security.require_signed_requests`**: signatures aren't checked. 0.4.0
+  ignores it; `main` refuses to start with it on.
+- `resources.max_cpu_time_ms`, `max_connections` and the request and response
+  size limits: not used yet.
 - **`max_concurrent_agents`**: reported, not enforced.
 
 ## Reporting a vulnerability
