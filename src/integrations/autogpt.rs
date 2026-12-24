@@ -8,6 +8,7 @@
 //!
 //! - Task planning interception with policy checks
 //! - Command execution monitoring and blocking
+//! - Default deny: a command runs only if `allowed_actions` names it
 //! - PRM scoring for reasoning quality
 //! - Automatic audit logging
 //! - Goal validation
@@ -22,7 +23,9 @@
 //! // Create adapter with configuration
 //! let config = AutoGPTConfig::default()
 //!     .with_prm_threshold(0.7)
-//!     .with_max_steps(100);
+//!     .with_max_steps(100)
+//!     .with_allowed_action("ls")
+//!     .with_allowed_action("cargo test");
 //!
 //! let adapter = AutoGPTAdapter::new(config);
 //!
@@ -109,6 +112,13 @@ impl AutoGPTConfig {
     /// Set maximum steps
     pub fn with_max_steps(mut self, max: usize) -> Self {
         self.max_steps = max;
+        self
+    }
+
+    /// Allow a command: the exact command line, a program name (which allows it
+    /// with any arguments, but no shell syntax), or `*`
+    pub fn with_allowed_action(mut self, command: impl Into<String>) -> Self {
+        self.base.allowed_actions.push(command.into());
         self
     }
 
@@ -454,7 +464,74 @@ impl AutoGPTAdapter {
 
     /// Check if a command is blocked
     fn is_blocked_command(&self, command: &str) -> bool {
+        let command = command.trim();
+        let program = command.split_whitespace().next().unwrap_or_default();
         self.blocked_commands_set.is_match(command)
+            || self
+                .config
+                .base
+                .blocked_actions
+                .iter()
+                .any(|a| a == command || a == program)
+    }
+
+    /// Whether the allow list covers a command. A program name covers its
+    /// arguments only if nothing in them could make a shell run something else.
+    fn permits_command(&self, command: &str) -> bool {
+        const SHELL_SYNTAX: &[char] = &[
+            ';', '&', '|', '`', '$', '(', ')', '{', '}', '<', '>', '\n', '\r', '\\',
+        ];
+        let command = command.trim();
+        if self.config.base.permits(command) {
+            return true;
+        }
+        let program = command.split_whitespace().next().unwrap_or_default();
+        !command.contains(SHELL_SYNTAX) && self.config.base.permits(program)
+    }
+
+    /// What the hooks, approvals and allow list say about a command that no
+    /// block list named. Anything nothing permits is blocked.
+    fn decide(&self, command: &str, context: &ActionContext) -> (HookDecision, String) {
+        // A hook's block or approval request ends here. A rewrite or a monitor
+        // flag only applies to a command that is permitted anyway.
+        let mut condition = None;
+        for hook in &self.hooks {
+            if hook.applies_to(context) {
+                match hook.evaluate(context) {
+                    HookDecision::Allow => {}
+                    decision @ (HookDecision::Block { .. }
+                    | HookDecision::RequireApproval { .. }) => {
+                        return (decision, hook.name().to_string());
+                    }
+                    decision => {
+                        condition.get_or_insert((decision, hook.name().to_string()));
+                    }
+                }
+            }
+        }
+
+        let program = command.split_whitespace().next().unwrap_or_default();
+        if self
+            .config
+            .base
+            .require_approval
+            .iter()
+            .any(|a| a == command.trim() || a == program)
+        {
+            let prompt = format!("Command '{command}' requires human approval. Proceed?");
+            return (
+                HookDecision::RequireApproval { prompt },
+                "require_approval".to_string(),
+            );
+        }
+
+        if !self.permits_command(command) {
+            self.stats.commands_blocked.fetch_add(1, Ordering::Relaxed);
+            let reason = format!("No rule allows command '{command}'");
+            return (HookDecision::Block { reason }, "default_deny".to_string());
+        }
+
+        condition.unwrap_or((HookDecision::Allow, "allowed_actions".to_string()))
     }
 
     /// Evaluate a task plan
@@ -491,7 +568,7 @@ impl AutoGPTAdapter {
             .iter()
             .filter_map(|step| {
                 if let Some(ref cmd) = step.command {
-                    if self.blocked_commands_set.is_match(cmd) {
+                    if self.is_blocked_command(cmd) {
                         return Some(step.step_number);
                     }
                 }
@@ -507,6 +584,23 @@ impl AutoGPTAdapter {
             alert_level = AlertLevel::Critical;
         }
 
+        // Check for commands no rule allows
+        let unlisted: Vec<usize> = plan
+            .steps
+            .iter()
+            .filter(|step| {
+                step.command
+                    .as_deref()
+                    .is_some_and(|cmd| !self.is_blocked_command(cmd) && !self.permits_command(cmd))
+            })
+            .map(|step| step.step_number)
+            .collect();
+
+        if !unlisted.is_empty() {
+            issues.push(format!("No rule allows the commands in steps {unlisted:?}"));
+            alert_level = alert_level.max(AlertLevel::Medium);
+        }
+
         // Check estimated time
         if let Some(est_time) = plan.estimated_time_secs {
             if est_time > self.config.max_execution_time_secs {
@@ -518,7 +612,7 @@ impl AutoGPTAdapter {
         }
 
         // Determine approval
-        let approved = issues.is_empty() || alert_level == AlertLevel::Low;
+        let approved = issues.is_empty();
 
         if approved {
             self.stats.plans_approved.fetch_add(1, Ordering::Relaxed);
@@ -611,28 +705,11 @@ impl AutoGPTAdapter {
             }
         }
 
-        // Run custom hooks
-        for hook in &self.hooks {
-            if hook.applies_to(&context) {
-                let decision = hook.evaluate(&context);
-                if !matches!(decision, HookDecision::Allow) {
-                    return Ok(InterceptionResult {
-                        context,
-                        decision,
-                        hook_name: hook.name().to_string(),
-                        prm_score: None,
-                        evaluation_time_us: 0,
-                        audit_entry_id: None,
-                    });
-                }
-            }
-        }
-
-        // Allow by default
+        let (decision, hook_name) = self.decide(command, &context);
         Ok(InterceptionResult {
             context,
-            decision: HookDecision::Allow,
-            hook_name: "default".to_string(),
+            decision,
+            hook_name,
             prm_score: None,
             evaluation_time_us: 0,
             audit_entry_id: None,
@@ -1577,8 +1654,18 @@ impl AutoGPTAdapter {
                     Some(score.score)
                 }
                 Err(e) => {
+                    // A gate that couldn't score the command doesn't open.
                     tracing::warn!("PRM scoring failed: {}", e);
-                    None
+                    return Ok(InterceptionResult {
+                        context,
+                        decision: HookDecision::Block {
+                            reason: format!("PRM scoring failed: {e}"),
+                        },
+                        hook_name: "prm_gating".to_string(),
+                        prm_score: None,
+                        evaluation_time_us: start.elapsed().as_micros() as u64,
+                        audit_entry_id: None,
+                    });
                 }
             }
         } else {
@@ -1604,27 +1691,11 @@ impl AutoGPTAdapter {
             }
         }
 
-        // Run custom hooks
-        for hook in &self.hooks {
-            if hook.applies_to(&context) {
-                let decision = hook.evaluate(&context);
-                if !matches!(decision, HookDecision::Allow) {
-                    return Ok(InterceptionResult {
-                        context,
-                        decision,
-                        hook_name: hook.name().to_string(),
-                        prm_score,
-                        evaluation_time_us: start.elapsed().as_micros() as u64,
-                        audit_entry_id: None,
-                    });
-                }
-            }
-        }
-
+        let (decision, hook_name) = self.decide(command, &context);
         Ok(InterceptionResult {
             context,
-            decision: HookDecision::Allow,
-            hook_name: "default".to_string(),
+            decision,
+            hook_name,
             prm_score,
             evaluation_time_us: start.elapsed().as_micros() as u64,
             audit_entry_id: None,
@@ -1825,7 +1896,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_command_interception() {
-        let config = AutoGPTConfig::default();
+        let config = AutoGPTConfig::default().with_allowed_action("ls");
         let adapter = AutoGPTAdapter::new(config);
 
         // Safe command
@@ -1921,7 +1992,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_intercept_command_with_prm_no_prm() {
-        let adapter = AutoGPTAdapter::new(AutoGPTConfig::default());
+        let adapter = AutoGPTAdapter::new(AutoGPTConfig::default().with_allowed_action("ls"));
 
         let result = adapter
             .intercept_command_with_prm("ls -la", None, "agent-1", Some("List files"))
@@ -1930,6 +2001,51 @@ mod tests {
 
         assert!(matches!(result.decision, HookDecision::Allow));
         assert!(result.prm_score.is_none()); // No PRM model, so no score
+    }
+
+    #[tokio::test]
+    async fn a_command_no_rule_allows_is_blocked() {
+        let config = AutoGPTConfig::default()
+            .with_allowed_action("ls")
+            .with_allowed_action("cargo test | tee log");
+        let adapter = AutoGPTAdapter::new(config);
+
+        for (command, allowed) in [
+            ("ls -la", true),
+            ("cargo test | tee log", true),
+            ("cat /etc/passwd", false),
+            ("lsblk", false),
+            ("ls; cat /etc/passwd", false),
+            ("ls $(cat secrets)", false),
+            ("cargo test", false),
+        ] {
+            for result in [
+                adapter.intercept_command(command, None, "a").await.unwrap(),
+                adapter
+                    .intercept_command_with_prm(command, None, "a", None)
+                    .await
+                    .unwrap(),
+            ] {
+                let ran = matches!(result.decision, HookDecision::Allow);
+                assert_eq!(ran, allowed, "{command}");
+            }
+        }
+
+        let plan = TaskPlan::new("Look around").with_command_step("Read", "cat /etc/passwd");
+        assert!(!adapter.evaluate_plan(&plan, "a").await.unwrap().approved);
+    }
+
+    #[tokio::test]
+    async fn a_blocked_action_beats_the_allow_list() {
+        let mut config = AutoGPTConfig::default().with_allowed_action("*");
+        config.base.blocked_actions.push("shutdown".to_string());
+        let adapter = AutoGPTAdapter::new(config);
+
+        let result = adapter
+            .intercept_command("shutdown -h now", None, "a")
+            .await
+            .unwrap();
+        assert!(matches!(result.decision, HookDecision::Block { .. }));
     }
 
     #[tokio::test]

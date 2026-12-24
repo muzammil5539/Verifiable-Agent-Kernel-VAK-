@@ -8,6 +8,8 @@
 //!
 //! - Tool call interception with policy checks
 //! - Chain execution monitoring
+//! - Default deny: a call runs only if `allowed_actions` names it (as
+//!   `tool:action`) or its tool is a passthrough tool
 //! - PRM scoring integration
 //! - Automatic audit logging
 //! - Rate limiting per agent
@@ -22,7 +24,8 @@
 //! // Create adapter with configuration
 //! let config = LangChainConfig::default()
 //!     .with_prm_threshold(0.7)
-//!     .with_audit_enabled(true);
+//!     .with_audit_enabled(true)
+//!     .with_allowed_action("calculator:add");
 //!
 //! let adapter = LangChainAdapter::new(config);
 //!
@@ -65,7 +68,8 @@ pub struct LangChainConfig {
     pub intercept_chains: bool,
     /// Enable LLM call interception
     pub intercept_llm: bool,
-    /// Tools that bypass interception
+    /// Tools whose every action may run without being in `allowed_actions`.
+    /// Blocks, hooks and approvals still apply.
     pub passthrough_tools: Vec<String>,
     /// Maximum tool execution time (milliseconds)
     pub tool_timeout_ms: u64,
@@ -78,7 +82,7 @@ impl Default for LangChainConfig {
             intercept_tools: true,
             intercept_chains: true,
             intercept_llm: false, // Default off to reduce overhead
-            passthrough_tools: vec!["memory".to_string(), "human".to_string()],
+            passthrough_tools: Vec::new(),
             tool_timeout_ms: 30000,
         }
     }
@@ -106,6 +110,13 @@ impl LangChainConfig {
     /// Set tool timeout
     pub fn with_tool_timeout(mut self, timeout_ms: u64) -> Self {
         self.tool_timeout_ms = timeout_ms;
+        self
+    }
+
+    /// Allow an action: `tool:action` for tools, the chain type for chains,
+    /// `llm:model` for models, or `*`
+    pub fn with_allowed_action(mut self, action: impl Into<String>) -> Self {
+        self.base.allowed_actions.push(action.into());
         self
     }
 
@@ -315,6 +326,78 @@ impl LangChainAdapter {
         self.config.passthrough_tools.iter().any(|t| t == tool_name)
     }
 
+    /// What the hooks, approvals and allow list say about an action that no
+    /// block list named. Anything nothing permits is blocked.
+    fn decide(
+        &self,
+        context: &ActionContext,
+        action: &str,
+        passthrough: bool,
+    ) -> (HookDecision, String) {
+        // A hook's block or approval request ends here. A rewrite or a monitor
+        // flag only applies to a call that is permitted anyway.
+        let mut condition = None;
+        for hook in &self.hooks {
+            if hook.applies_to(context) {
+                match hook.evaluate(context) {
+                    HookDecision::Allow => {}
+                    decision @ (HookDecision::Block { .. }
+                    | HookDecision::RequireApproval { .. }) => {
+                        return (decision, hook.name().to_string());
+                    }
+                    decision => {
+                        condition.get_or_insert((decision, hook.name().to_string()));
+                    }
+                }
+            }
+        }
+
+        if self
+            .config
+            .base
+            .require_approval
+            .iter()
+            .any(|a| a == action)
+        {
+            let prompt = format!("'{action}' requires human approval. Proceed?");
+            return (
+                HookDecision::RequireApproval { prompt },
+                "require_approval".to_string(),
+            );
+        }
+
+        let allowed = self.config.base.permits(action);
+        if !allowed && !passthrough {
+            let reason = format!("No rule allows '{action}'");
+            return (HookDecision::Block { reason }, "default_deny".to_string());
+        }
+
+        let by = if allowed {
+            "allowed_actions"
+        } else {
+            "passthrough"
+        };
+        condition.unwrap_or((HookDecision::Allow, by.to_string()))
+    }
+
+    /// Record a tool decision in the statistics
+    fn count_tool_call(&self, decision: &HookDecision) {
+        match decision {
+            HookDecision::Allow => {
+                self.stats
+                    .tool_calls_allowed
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            HookDecision::Block { .. } => {
+                self.stats
+                    .tool_calls_blocked
+                    .fetch_add(1, Ordering::Relaxed);
+                self.stats.policy_violations.fetch_add(1, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+    }
+
     /// Check rate limit for an agent
     async fn check_rate_limit(&self, agent_id: &str) -> AdapterResult<()> {
         if let Some(limiter) = &self.rate_limiter {
@@ -341,18 +424,6 @@ impl LangChainAdapter {
         let start = Instant::now();
         self.stats.tool_calls_total.fetch_add(1, Ordering::Relaxed);
 
-        // Skip passthrough tools
-        if self.is_passthrough(&tool_call.tool_name) {
-            return Ok(InterceptionResult {
-                context: tool_call.to_context(agent_id, None),
-                decision: HookDecision::Allow,
-                hook_name: "passthrough".to_string(),
-                prm_score: None,
-                evaluation_time_us: start.elapsed().as_micros() as u64,
-                audit_entry_id: None,
-            });
-        }
-
         // Check rate limit
         self.check_rate_limit(agent_id).await?;
 
@@ -375,61 +446,14 @@ impl LangChainAdapter {
             });
         }
 
-        // Check if action is always allowed
-        if self.config.base.allowed_actions.contains(&action) {
-            self.stats
-                .tool_calls_allowed
-                .fetch_add(1, Ordering::Relaxed);
-            return Ok(InterceptionResult {
-                context: tool_call.to_context(agent_id, None),
-                decision: HookDecision::Allow,
-                hook_name: "allowed_actions".to_string(),
-                prm_score: None,
-                evaluation_time_us: start.elapsed().as_micros() as u64,
-                audit_entry_id: None,
-            });
-        }
-
-        // Run custom hooks
         let context = tool_call.to_context(agent_id, None);
-        for hook in &self.hooks {
-            if hook.applies_to(&context) {
-                let decision = hook.evaluate(&context);
-                if !matches!(decision, HookDecision::Allow) {
-                    return Ok(InterceptionResult {
-                        context,
-                        decision,
-                        hook_name: hook.name().to_string(),
-                        prm_score: None,
-                        evaluation_time_us: start.elapsed().as_micros() as u64,
-                        audit_entry_id: None,
-                    });
-                }
-            }
-        }
-
-        // Check if requires approval
-        if self.config.base.require_approval.contains(&action) {
-            return Ok(InterceptionResult {
-                context,
-                decision: HookDecision::RequireApproval {
-                    prompt: format!("Tool call '{}' requires human approval. Proceed?", action),
-                },
-                hook_name: "require_approval".to_string(),
-                prm_score: None,
-                evaluation_time_us: start.elapsed().as_micros() as u64,
-                audit_entry_id: None,
-            });
-        }
-
-        // Default: allow
-        self.stats
-            .tool_calls_allowed
-            .fetch_add(1, Ordering::Relaxed);
+        let (decision, hook_name) =
+            self.decide(&context, &action, self.is_passthrough(&tool_call.tool_name));
+        self.count_tool_call(&decision);
         Ok(InterceptionResult {
             context,
-            decision: HookDecision::Allow,
-            hook_name: "default".to_string(),
+            decision,
+            hook_name,
             prm_score: None,
             evaluation_time_us: start.elapsed().as_micros() as u64,
             audit_entry_id: None,
@@ -480,11 +504,12 @@ impl LangChainAdapter {
             });
         }
 
-        // Allow by default
+        let context = ActionContext::new(ActionType::ChainExecution, &chain.chain_name, agent_id);
+        let (decision, hook_name) = self.decide(&context, &chain.chain_type, false);
         Ok(InterceptionResult {
-            context: ActionContext::new(ActionType::ChainExecution, &chain.chain_name, agent_id),
-            decision: HookDecision::Allow,
-            hook_name: "default".to_string(),
+            context,
+            decision,
+            hook_name,
             prm_score: None,
             evaluation_time_us: 0,
             audit_entry_id: None,
@@ -531,18 +556,6 @@ impl LangChainAdapter {
     ) -> AdapterResult<InterceptionResult> {
         let start = Instant::now();
         self.stats.tool_calls_total.fetch_add(1, Ordering::Relaxed);
-
-        // Skip passthrough tools
-        if self.is_passthrough(&tool_call.tool_name) {
-            return Ok(InterceptionResult {
-                context: tool_call.to_context(agent_id, None),
-                decision: HookDecision::Allow,
-                hook_name: "passthrough".to_string(),
-                prm_score: None,
-                evaluation_time_us: start.elapsed().as_micros() as u64,
-                audit_entry_id: None,
-            });
-        }
 
         // Check rate limit
         self.check_rate_limit(agent_id).await?;
@@ -595,32 +608,14 @@ impl LangChainAdapter {
             None
         };
 
-        // Run custom hooks
         let context = tool_call.to_context(agent_id, None);
-        for hook in &self.hooks {
-            if hook.applies_to(&context) {
-                let decision = hook.evaluate(&context);
-                if !matches!(decision, HookDecision::Allow) {
-                    return Ok(InterceptionResult {
-                        context,
-                        decision,
-                        hook_name: hook.name().to_string(),
-                        prm_score,
-                        evaluation_time_us: start.elapsed().as_micros() as u64,
-                        audit_entry_id: None,
-                    });
-                }
-            }
-        }
-
-        // Default: allow
-        self.stats
-            .tool_calls_allowed
-            .fetch_add(1, Ordering::Relaxed);
+        let (decision, hook_name) =
+            self.decide(&context, &action, self.is_passthrough(&tool_call.tool_name));
+        self.count_tool_call(&decision);
         Ok(InterceptionResult {
             context,
-            decision: HookDecision::Allow,
-            hook_name: "default".to_string(),
+            decision,
+            hook_name,
             prm_score,
             evaluation_time_us: start.elapsed().as_micros() as u64,
             audit_entry_id: None,
@@ -1063,28 +1058,12 @@ impl LangChainAdapter {
             });
         }
 
-        // Run custom hooks
         let context = llm_call.to_context(agent_id);
-        for hook in &self.hooks {
-            if hook.applies_to(&context) {
-                let decision = hook.evaluate(&context);
-                if !matches!(decision, HookDecision::Allow) {
-                    return Ok(InterceptionResult {
-                        context,
-                        decision,
-                        hook_name: hook.name().to_string(),
-                        prm_score: None,
-                        evaluation_time_us: start.elapsed().as_micros() as u64,
-                        audit_entry_id: None,
-                    });
-                }
-            }
-        }
-
+        let (decision, hook_name) = self.decide(&context, &model_action, false);
         Ok(InterceptionResult {
             context,
-            decision: HookDecision::Allow,
-            hook_name: "default".to_string(),
+            decision,
+            hook_name,
             prm_score: None,
             evaluation_time_us: start.elapsed().as_micros() as u64,
             audit_entry_id: None,
@@ -1251,7 +1230,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_passthrough_tools() {
-        let config = LangChainConfig::default();
+        let config = LangChainConfig::default().with_passthrough_tool("memory");
         let adapter = LangChainAdapter::new(config);
 
         let call = ToolCall::new("memory", "load");
@@ -1364,7 +1343,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_execute_tool_lifecycle() {
-        let config = LangChainConfig::default();
+        let config = LangChainConfig::default().with_allowed_action("calculator:add");
         let adapter = LangChainAdapter::new(config);
 
         let call = ToolCall::new("calculator", "add")
@@ -1381,7 +1360,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_execute_tool_failure() {
-        let config = LangChainConfig::default();
+        let config = LangChainConfig::default().with_allowed_action("calculator:divide");
         let adapter = LangChainAdapter::new(config);
 
         let call = ToolCall::new("calculator", "divide");
@@ -1395,6 +1374,66 @@ mod tests {
 
         assert!(!record.success);
         assert_eq!(record.error, Some("Division by zero".to_string()));
+    }
+
+    struct Monitor;
+
+    impl InterceptionHook for Monitor {
+        fn name(&self) -> &str {
+            "monitor"
+        }
+        fn evaluate(&self, _context: &ActionContext) -> HookDecision {
+            HookDecision::Monitor {
+                alert_level: crate::integrations::common::AlertLevel::Low,
+            }
+        }
+        fn applies_to(&self, _context: &ActionContext) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_no_rule_allows_is_blocked() {
+        let mut config = LangChainConfig::default();
+        config.intercept_llm = true;
+        let adapter = LangChainAdapter::new(config).with_hook(Arc::new(Monitor));
+
+        let call = ToolCall::new("shell", "run");
+        let chain = ChainExecution::new("qa", "RetrievalQA");
+        let llm = LlmCall::new("gpt-4");
+        let decisions = [
+            adapter.intercept_tool(&call, "a").await.unwrap(),
+            adapter
+                .intercept_tool_with_prm(&call, "a", None)
+                .await
+                .unwrap(),
+            adapter.intercept_chain(&chain, "a").await.unwrap(),
+            adapter.intercept_llm(&llm, "a").await.unwrap(),
+        ];
+        for result in decisions {
+            assert!(matches!(result.decision, HookDecision::Block { .. }));
+        }
+
+        let ran = adapter
+            .execute_tool(&call, "a", || async { Ok(serde_json::json!(1)) })
+            .await
+            .unwrap();
+        assert!(!ran.success);
+    }
+
+    #[tokio::test]
+    async fn a_block_beats_the_allow_list_and_passthrough() {
+        let config = LangChainConfig::default()
+            .with_allowed_action("*")
+            .with_passthrough_tool("memory")
+            .with_blocked_action("memory:wipe");
+        let adapter = LangChainAdapter::new(config);
+
+        let result = adapter
+            .intercept_tool(&ToolCall::new("memory", "wipe"), "a")
+            .await
+            .unwrap();
+        assert!(matches!(result.decision, HookDecision::Block { .. }));
     }
 
     #[test]

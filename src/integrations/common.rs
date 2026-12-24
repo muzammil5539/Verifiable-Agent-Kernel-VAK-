@@ -231,12 +231,20 @@ pub struct BaseAdapterConfig {
     pub audit_enabled: bool,
     /// Actions to always block
     pub blocked_actions: Vec<String>,
-    /// Actions to always allow (bypass checks)
+    /// Actions that may run. Nothing else does (default deny). `*` allows
+    /// anything that isn't blocked. Blocks, hooks and approvals still apply.
     pub allowed_actions: Vec<String>,
     /// Maximum actions per minute
     pub rate_limit_per_minute: Option<u32>,
     /// Human approval required actions
     pub require_approval: Vec<String>,
+}
+
+impl BaseAdapterConfig {
+    /// Whether the allow list names `action`, or is `*`.
+    pub fn permits(&self, action: &str) -> bool {
+        self.allowed_actions.iter().any(|a| a == "*" || a == action)
+    }
 }
 
 impl Default for BaseAdapterConfig {

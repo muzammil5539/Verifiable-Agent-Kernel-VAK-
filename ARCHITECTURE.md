@@ -487,8 +487,8 @@ Adapters for external agent frameworks.
 
 | Adapter | File | Description |
 |---------|------|-------------|
-| `LangChainAdapter` | `langchain.rs` | Callback-based middleware for LangChain tool calls, audit logging |
-| `AutoGPTAdapter` | `autogpt.rs` | PRM-scored command interception, plan tracking, verification |
+| `LangChainAdapter` | `langchain.rs` | Callback-based middleware for LangChain tool calls, audit logging; denies what `allowed_actions` doesn't name |
+| `AutoGPTAdapter` | `autogpt.rs` | PRM-scored command interception, plan tracking, verification; denies what `allowed_actions` doesn't name |
 | `McpServer` | `mcp.rs` | JSON-RPC Model Context Protocol server for tools |
 
 ---

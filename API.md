@@ -1751,24 +1751,33 @@ server.serve_stdio().await?;
 
 ### LangChainAdapter
 
-LangChain integration middleware.
+**Module:** `vak::integrations::langchain` (feature `integrations`)
+
+Middleware you call before a LangChain tool, chain or model runs. It decides on its
+own rules, not the kernel's policy, and denies what none of them allows. Use
+`Kernel::execute` where you need the kernel's policy and audit log.
 
 ```rust
-use vak::integrations::LangChainAdapter;
+use vak::integrations::langchain::{LangChainAdapter, LangChainConfig};
 
-let adapter = LangChainAdapter::new(kernel);
-let result = adapter.intercept_tool_call(tool_name, args).await?;
+let adapter = LangChainAdapter::new(
+    LangChainConfig::default().with_allowed_action("calculator:add"),
+);
 ```
+
+`intercept_llm` checks nothing unless `LangChainConfig::intercept_llm` is set.
 
 ### AutoGPTAdapter
 
-AutoGPT integration with PRM scoring.
+**Module:** `vak::integrations::autogpt` (feature `integrations`)
+
+The same for AutoGPT plans and commands: a command runs only if `allowed_actions`
+names it. A program name (`ls`) allows any arguments, but no shell syntax.
 
 ```rust
-use vak::integrations::AutoGPTAdapter;
+use vak::integrations::autogpt::{AutoGPTAdapter, AutoGPTConfig};
 
-let adapter = AutoGPTAdapter::new(kernel);
-let result = adapter.intercept_command(command).await?;
+let adapter = AutoGPTAdapter::new(AutoGPTConfig::default().with_allowed_action("ls"));
 ```
 
 ---
