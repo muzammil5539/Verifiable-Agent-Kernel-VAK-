@@ -46,8 +46,9 @@ jobs:
           cli_version="$(cargo metadata --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.name == "vak-cli") | .version')"
           py_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)"
-          echo "vak=$cargo_version vak-cli=$cli_version python=$py_version"
-          for v in "$cli_version" "$py_version"; do
+          sdk_version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' python/vak/_version.py)"
+          echo "vak=$cargo_version vak-cli=$cli_version python=$py_version vak.__version__=$sdk_version"
+          for v in "$cli_version" "$py_version" "$sdk_version"; do
             if [ "$v" != "$cargo_version" ]; then
               echo "::error::Versions differ: vak $cargo_version, found $v"; exit 1
             fi
