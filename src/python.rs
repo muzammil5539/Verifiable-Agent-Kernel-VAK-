@@ -29,7 +29,7 @@
 //! kernel.register_agent(agent)
 //!
 //! # Execute a tool
-//! response = kernel.execute_tool("my-agent", "calculator", "add", {"a": 1, "b": 2})
+//! response = kernel.execute_tool("my-agent", "calculator", "add", {"operands": [1, 2]})
 //! print(response.result)
 //! ```
 
@@ -1497,7 +1497,7 @@ mod tests {
 
     #[test]
     fn test_py_kernel_creation() {
-        let kernel = PyKernel::default().unwrap();
+        let kernel = PyKernel::default(None).unwrap();
         assert!(kernel.is_initialized());
     }
 
@@ -1552,7 +1552,7 @@ mod tests {
                     "say",
                     params,
                     5_000,
-                    u64::MAX,
+                    Some(u64::MAX),
                     None,
                     false,
                 )
@@ -1570,7 +1570,7 @@ mod tests {
                     "say",
                     params,
                     5_000,
-                    u64::MAX,
+                    Some(u64::MAX),
                     None,
                     false,
                 )
@@ -1631,7 +1631,7 @@ mod tests {
                     "say",
                     PyDict::new(py),
                     5_000,
-                    u64::MAX,
+                    Some(u64::MAX),
                     None,
                     false,
                 )
@@ -1686,7 +1686,7 @@ mod tests {
                     "say",
                     PyDict::new(py),
                     5_000,
-                    u64::MAX,
+                    Some(u64::MAX),
                     label,
                     false,
                 )
@@ -1720,7 +1720,7 @@ mod tests {
                 assert!(err.is_instance_of::<PyValueError>(py), "{err}");
             }
 
-            let mut unlabelled = PyKernel::default().unwrap();
+            let mut unlabelled = PyKernel::default(None).unwrap();
             unlabelled
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
@@ -1793,7 +1793,7 @@ mod tests {
                         "say",
                         params,
                         5_000,
-                        u64::MAX,
+                        Some(u64::MAX),
                         None,
                         hold,
                     )
@@ -1853,7 +1853,7 @@ mod tests {
             assert!(err.is_instance_of::<PyValueError>(py), "{err}");
 
             // With labels off nothing is held.
-            let mut unlabelled = PyKernel::default().unwrap();
+            let mut unlabelled = PyKernel::default(None).unwrap();
             unlabelled
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
@@ -1873,7 +1873,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let mut kernel = PyKernel::default().unwrap();
+            let mut kernel = PyKernel::default(None).unwrap();
             kernel
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
@@ -1888,7 +1888,7 @@ mod tests {
                     "say",
                     params,
                     5_000,
-                    128 << 20,
+                    Some(128 << 20),
                     None,
                     false,
                 )
@@ -1938,7 +1938,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let mut kernel = PyKernel::default().unwrap();
+            let mut kernel = PyKernel::default(None).unwrap();
             let config = PyDict::new(py);
             config
                 .set_item("allowed_tools", vec!["calculator"])
@@ -1970,7 +1970,7 @@ mod tests {
                     "say",
                     PyDict::new(py),
                     5_000,
-                    128 << 20,
+                    Some(128 << 20),
                     None,
                     false,
                 )
@@ -1994,7 +1994,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let mut kernel = PyKernel::default().unwrap();
+            let mut kernel = PyKernel::default(None).unwrap();
             kernel
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
@@ -2006,7 +2006,7 @@ mod tests {
                     "run",
                     PyDict::new(py),
                     5_000,
-                    memory,
+                    Some(memory),
                     None,
                     false,
                 )
@@ -2040,7 +2040,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let kernel = PyKernel::default().unwrap();
+            let kernel = PyKernel::default(None).unwrap();
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(
                 dir.path().join("echo.wat"),
@@ -2078,7 +2078,7 @@ mod tests {
                 .set_item("blocked_tools", vec!["calculator"])
                 .unwrap();
             settings.set_item("timeout_ms", 2_000).unwrap();
-            let mut kernel = PyKernel::from_settings(settings).unwrap();
+            let mut kernel = PyKernel::from_settings(settings, None).unwrap();
             assert_eq!(kernel.kernel.config().max_execution_time.as_millis(), 2_000);
             kernel
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
@@ -2102,14 +2102,14 @@ mod tests {
 
             let unknown = PyDict::new(py);
             unknown.set_item("cache_ttl_seconds", 5).unwrap();
-            let refused = PyKernel::from_settings(unknown).unwrap_err();
+            let refused = PyKernel::from_settings(unknown, None).unwrap_err();
             assert!(
                 refused.to_string().contains("unknown kernel setting"),
                 "{refused}"
             );
             let wrong = PyDict::new(py);
             wrong.set_item("default_decision", "maybe").unwrap();
-            assert!(PyKernel::from_settings(wrong).is_err());
+            assert!(PyKernel::from_settings(wrong, None).is_err());
         });
     }
 
@@ -2118,7 +2118,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|_py| {
-            let missing = PyKernel::from_config("/nonexistent/kernel.yaml").unwrap_err();
+            let missing = PyKernel::from_config("/nonexistent/kernel.yaml", None).unwrap_err();
             assert!(missing.to_string().contains("Failed to load kernel config"));
         });
     }
@@ -2128,7 +2128,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let mut kernel = PyKernel::default().unwrap();
+            let mut kernel = PyKernel::default(None).unwrap();
             let empty_dict = PyDict::new(py);
 
             kernel
