@@ -86,7 +86,7 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
   <div class="in grid">
     <div>
       <h1>Proof that holds up outside your servers</h1>
-      <p class="lede">VAK already checks every tool call your AI agent makes and writes it to a tamper-evident log. VAK Cloud keeps an independent, timestamped copy of that log's signed tree heads, so a customer or auditor can verify a receipt without trusting you or us.</p>
+      <p class="lede">VAK already checks every tool call your AI agent makes and writes it to a tamper-evident log. VAK Cloud keeps an independent copy of that log and signs it each time you send new entries, so a customer or auditor can check a receipt against our signature instead of taking your word for it.</p>
       <form id="wl" novalidate>
         <label for="email">Work email<input id="email" name="email" type="email" autocomplete="email" placeholder="you@company.com" required></label>
         <div class="two">
@@ -102,15 +102,16 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
     </div>
     <div class="rcpt" aria-label="Sample receipt for one tool call">
       <h3><span>Receipt · tool call 18,342</span><span class="ok">Verified</span></h3>
-      <div class="row"><span>agent</span><span>support-bot</span></div>
+      <div class="row"><span>agent</span><span>agent-3f2a…c91d</span></div>
       <div class="row"><span>tool</span><span>refunds.issue</span></div>
-      <div class="row"><span>decision</span><span class="ok">allow · policy v12</span></div>
-      <div class="row"><span>request hash</span><span>9f1c…a07e</span></div>
+      <div class="row"><span>decision</span><span class="ok">Allowed</span></div>
+      <div class="row"><span>reason</span><span>refund within limit</span></div>
+      <div class="row"><span>result SHA-256</span><span>9f1c…a07e</span></div>
       <div class="row"><span>log entries</span><span>36,683 and 36,684</span></div>
       <div class="row"><span>tree head</span><span>signed Ed25519, size 36,700</span></div>
-      <div class="row"><span>witnessed</span><span>by VAK Cloud, within the hour</span></div>
+      <div class="row"><span>witnessed</span><span>by VAK Cloud, 2026-12-01 14:05 UTC</span></div>
       <div class="tree" aria-hidden="true"><i style="height:30%"></i><i style="height:45%"></i><i style="height:38%"></i><i class="on" style="height:100%"></i><i style="height:52%"></i><i style="height:41%"></i><i style="height:60%"></i><i style="height:35%"></i></div>
-      <p class="sample">Sample receipt with made-up values. The request itself never leaves your servers; only its hash does.</p>
+      <p class="sample">Sample receipt with made-up values. The log has no field for tool call arguments. Names, reasons and error text are sent to us as written.</p>
     </div>
   </div>
 </section>
@@ -118,11 +119,11 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 <section class="band" id="how">
   <div class="in">
     <h2>Your log, checked by someone other than you</h2>
-    <p class="sub">A signed log proves nothing was changed after signing. An outside copy of the signatures proves you didn't quietly start a new log.</p>
+    <p class="sub">A signed log proves nothing was changed after signing. An outside copy shows that the log we were given has only grown. Each receipt names its log.</p>
     <div class="steps">
       <div><b>Your kernel signs</b><p>VAK runs in your stack as it does today and signs a tree head for its audit log.</p></div>
-      <div><b>VAK Cloud witnesses</b><p>Every hour it stores that tree head with a timestamp and checks it extends the last one.</p></div>
-      <div><b>Anyone verifies</b><p>A public receipt page shows a call was allowed and logged, using only hashes and signatures.</p></div>
+      <div><b>VAK Cloud witnesses</b><p>When you send new entries, it checks they extend what it already holds, then signs the result with a timestamp.</p></div>
+      <div><b>Anyone verifies</b><p>A receipt page you choose to publish shows the call, the decision and its reason, with the proof that it was logged.</p></div>
     </div>
   </div>
 </section>
@@ -133,8 +134,8 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
     <p class="sub">Prices are planned and may change before launch. Every paid plan starts with a 14-day trial.</p>
     <div class="plans">
       <div class="plan"><h3>Open source</h3><div class="price">Free</div><ul><li>The full kernel, CLI and Python package</li><li>Your own signed log and receipts</li><li>MIT or Apache-2.0</li></ul></div>
-      <div class="plan hot"><span class="tag">A good first plan</span><h3>Starter</h3><div class="price">$29<small> a month</small></div><ul><li>1 project, 100,000 log entries a month</li><li>90 days of witnessed tree heads</li><li>Public receipt page and email alerts</li><li>3 seats</li></ul></div>
-      <div class="plan"><h3>Team</h3><div class="price">$99<small> a month</small></div><ul><li>5 projects, 1 million log entries a month</li><li>1 year of witnessed tree heads</li><li>Slack and webhook alerts</li><li>Unlimited seats</li><li>Signed evidence exports, once they ship. The launch price holds until then.</li></ul></div>
+      <div class="plan hot"><span class="tag">A good first plan</span><h3>Starter</h3><div class="price">$29<small> a month</small></div><ul><li>1 project, 100,000 log entries a month</li><li>90 days of witnessed log history</li><li>Public receipt page and email alerts</li><li>3 seats</li></ul></div>
+      <div class="plan"><h3>Team</h3><div class="price">$99<small> a month</small></div><ul><li>5 projects, 1 million log entries a month</li><li>1 year of witnessed log history</li><li>Slack and webhook alerts</li><li>Unlimited seats</li><li>Signed evidence exports, once they ship. The launch price holds until then.</li></ul></div>
     </div>
     <p class="extra">Extra entries are $5 per 100,000. <b>Integration help:</b> $1,000 per agent, one time, to wire VAK into an agent you already run.</p>
   </div>
@@ -145,7 +146,7 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
     <h2>Questions</h2>
     <div class="faq">
       <div><h3>Will the kernel stay free?</h3><p>Yes. VAK is open source under MIT or Apache-2.0. VAK Cloud is an optional hosted witness on top.</p></div>
-      <div><h3>What does VAK Cloud store?</h3><p>Hashes and signed tree heads. Tool call arguments and results stay on your servers.</p></div>
+      <div><h3>What does VAK Cloud store?</h3><p>A copy of your audit log: agent and session ids, tool names, times, decisions with their reasons and any limits the policy set, outcomes including run time and error text, hashes and signatures. Tool call arguments aren't stored, and results only as SHA-256. Reasons and errors are stored as written, so keep sensitive values out of them. They also appear on any receipt you publish.</p></div>
       <div><h3>When does it open?</h3><p>There's no date yet. People on the waitlist hear first, and early teams help shape the plans.</p></div>
       <div id="privacy"><h3>What happens to my email?</h3><p>We keep your email, the plan and agent count you pick, and what you tell us about your agents, in a Postgres database hosted by Neon through Vercel. We use it only to send one email when VAK Cloud opens. We don't share or sell it, and we don't record your IP address. To have your details deleted, email <a href="mailto:mnk.7muzammil86@gmail.com">mnk.7muzammil86@gmail.com</a> and we'll remove them.</p></div>
       <div><h3>Can I run the witness myself?</h3><p>Yes. Consistency proofs are part of the open-source kernel. VAK Cloud saves you running and keeping the copy.</p></div>
