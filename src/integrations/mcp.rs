@@ -588,34 +588,46 @@ impl McpServer {
                 continue;
             }
 
-            match serde_json::from_str::<JsonRpcRequest>(&line) {
-                Ok(request) => {
-                    let response = self.handle_request(request).await;
-                    let response_json = serde_json::to_string(&response)?;
-                    writeln!(stdout, "{}", response_json)?;
-                    stdout.flush()?;
-                }
-                Err(e) => {
-                    let response = JsonRpcResponse::error(
-                        serde_json::Value::Null,
-                        -32700,
-                        format!("Parse error: {}", e),
-                    );
-                    let response_json = serde_json::to_string(&response)?;
-                    writeln!(stdout, "{}", response_json)?;
-                    stdout.flush()?;
-                }
-            }
+            let response = match self.answer(&line).await {
+                Ok(Some(response)) => response,
+                Ok(None) => continue,
+                Err(e) => JsonRpcResponse::error(
+                    serde_json::Value::Null,
+                    -32700,
+                    format!("Parse error: {}", e),
+                ),
+            };
+            writeln!(stdout, "{}", serde_json::to_string(&response)?)?;
+            stdout.flush()?;
         }
 
         Ok(())
     }
 
-    /// Process a single JSON-RPC message
+    /// Process a single JSON-RPC message.
+    ///
+    /// Returns an empty string for a notification (a message with a method
+    /// and no `id`): JSON-RPC says it gets no reply, and it isn't run.
     pub async fn process_message(&self, message: &str) -> McpResult<String> {
+        match self.answer(message).await? {
+            Some(response) => Ok(serde_json::to_string(&response)?),
+            None => Ok(String::new()),
+        }
+    }
+
+    /// The reply to one message, or `None` for a notification.
+    async fn answer(&self, message: &str) -> Result<Option<JsonRpcResponse>, serde_json::Error> {
+        let notification = serde_json::from_str::<serde_json::Value>(message).is_ok_and(|value| {
+            value.get("id").is_none()
+                && value
+                    .get("method")
+                    .is_some_and(serde_json::Value::is_string)
+        });
+        if notification {
+            return Ok(None);
+        }
         let request: JsonRpcRequest = serde_json::from_str(message)?;
-        let response = self.handle_request(request).await;
-        Ok(serde_json::to_string(&response)?)
+        Ok(Some(self.handle_request(request).await))
     }
 }
 
@@ -1276,5 +1288,50 @@ mod tests {
         let response = server.handle_request(request).await;
         assert!(response.error.is_some());
         assert_eq!(response.error.unwrap().code, -32601);
+    }
+
+    #[tokio::test]
+    async fn a_notification_gets_no_reply_and_runs_nothing() {
+        struct Counts(Arc<std::sync::atomic::AtomicUsize>);
+
+        #[async_trait::async_trait]
+        impl ToolHandler for Counts {
+            async fn execute(&self, _args: serde_json::Value) -> McpResult<ToolCallResult> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(ToolCallResult {
+                    content: Vec::new(),
+                    is_error: false,
+                })
+            }
+
+            fn definition(&self) -> McpTool {
+                McpTool {
+                    name: "counts".to_string(),
+                    description: "Counts its runs".to_string(),
+                    input_schema: serde_json::json!({ "type": "object" }),
+                }
+            }
+        }
+
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let server = McpServer::new(McpConfig::default());
+        server
+            .register_tool_handler(Arc::new(Counts(Arc::clone(&runs))))
+            .await;
+
+        for message in [
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"counts"}}"#,
+        ] {
+            assert_eq!(server.process_message(message).await.unwrap(), "");
+        }
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // A null id is still a request.
+        let reply = server
+            .process_message(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#)
+            .await
+            .unwrap();
+        assert!(reply.contains(r#""result""#), "{reply}");
     }
 }
