@@ -941,7 +941,11 @@ impl CedarEnforcer {
         // every one that grants contributes its memory limit, so the
         // tightest holds whatever order the rules are in.
         let mut granted: Option<Decision> = None;
-        for rule in &policies.rules {
+        // `File::"/tmp/*` must not cover `/tmp/../etc/shadow`, so no permit
+        // rule grants a file path that climbs.
+        let climbs = resource.resource_type == "File"
+            && resource.id.split(['/', '\\']).any(|part| part == "..");
+        for rule in policies.rules.iter().filter(|_| !climbs) {
             if rule.effect != "permit"
                 || !self.rule_matches(rule, &principal_uid, &action_uid, &resource_uid)
             {
@@ -1019,14 +1023,9 @@ impl CedarEnforcer {
         action: &str,
         resource: &str,
     ) -> bool {
-        self.pattern_matches(&rule.principal, principal)
-            && self.pattern_matches(&rule.action, action)
-            && self.pattern_matches(&rule.resource, resource)
-    }
-
-    /// Simple glob-style pattern matching
-    fn pattern_matches(&self, pattern: &str, value: &str) -> bool {
-        pattern_matches(pattern, value)
+        rule_pattern_matches(&rule.principal, principal)
+            && rule_pattern_matches(&rule.action, action)
+            && rule_pattern_matches(&rule.resource, resource)
     }
 
     /// Get the configuration
@@ -1374,9 +1373,32 @@ pub fn forbid_rule(
     }
 }
 
-/// Glob matching for rule patterns: `*`, `prefix*`, `*suffix`, or an exact
-/// value. The kernel's `policy.min_assurance` patterns use it too, so the two
-/// mean the same thing.
+/// Matching for a rule's `principal`, `action` and `resource`: `*` stands for
+/// any run of characters, wherever it is, so `Tool::"calc*"` and
+/// `File::"*.ssh/*"` work as written.
+fn rule_pattern_matches(pattern: &str, value: &str) -> bool {
+    let Some((head, rest)) = pattern.split_once('*') else {
+        return pattern == value;
+    };
+    let (middle, tail) = rest.rsplit_once('*').unwrap_or(("", rest));
+    let Some(mut between) = value
+        .strip_prefix(head)
+        .and_then(|after| after.strip_suffix(tail))
+    else {
+        return false;
+    };
+    for part in middle.split('*') {
+        let Some(idx) = between.find(part) else {
+            return false;
+        };
+        between = &between[idx + part.len()..];
+    }
+    true
+}
+
+/// Matching for the kernel's tool patterns, such as `policy.min_assurance`:
+/// `*`, `prefix*`, `*suffix`, or an exact name. A tool pattern that loads means
+/// the same here as in a rule.
 pub(crate) fn pattern_matches(pattern: &str, value: &str) -> bool {
     if pattern == "*" {
         return true;

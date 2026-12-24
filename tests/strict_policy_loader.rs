@@ -160,6 +160,20 @@ async fn whole_and_decimal_numbers_compare_by_value() {
 }
 
 #[tokio::test]
+async fn quoted_wildcards_match() {
+    for (pattern, tool) in [
+        ("Tool::\"calc*\"", "calculator"),
+        ("Tool::\"*ator\"", "calculator"),
+        ("Tool::\"*cul*\"", "calculator"),
+        ("Tool::\"calc*", "calculator"),
+    ] {
+        let enforcer = load(&with_forbid("forbid", pattern, "")).await;
+        assert!(!may_run(&enforcer, tool).await, "{pattern} missed {tool}");
+        assert!(may_run(&enforcer, "echo").await, "{pattern} took echo");
+    }
+}
+
+#[tokio::test]
 async fn a_rule_added_in_code_with_an_unknown_effect_forbids() {
     let enforcer = load(PERMIT_ALL).await;
     let mut rule = forbid_rule("typo", "*", "*", "*");
@@ -167,4 +181,28 @@ async fn a_rule_added_in_code_with_an_unknown_effect_forbids() {
     enforcer.add_rule(rule).await;
     enforcer.add_rule(permit_rule("p", "*", "*", "*")).await;
     assert!(!may_run(&enforcer, "echo").await);
+}
+
+#[tokio::test]
+async fn shipped_default_policy_blocks_secrets_and_climbing_paths() {
+    let enforcer = CedarEnforcer::new(EnforcerConfig::default()).unwrap();
+    enforcer
+        .load_policies("policies/default_policies.yaml")
+        .await
+        .unwrap();
+    let agent = Principal::agent("a");
+    let read = |path: &str| allows(&enforcer, &agent, Action::file_read(), Resource::file(path));
+
+    assert!(read("/tmp/notes.txt").await);
+    assert!(read("/home/u/notes.txt").await);
+    for path in [
+        "/home/u/.env",
+        "/home/u/app/secrets.json",
+        "/home/u/.ssh/id_rsa",
+        "/home/u/.aws/credentials",
+        "/tmp/../etc/shadow",
+        "/etc/shadow",
+    ] {
+        assert!(!read(path).await, "read {path}");
+    }
 }
