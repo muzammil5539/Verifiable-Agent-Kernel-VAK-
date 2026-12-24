@@ -105,11 +105,6 @@ print(kernel.export_audit_receipt())  # the log's signed tree head
 
 ### Your own Python functions as tools
 
-> [!WARNING] Not in 0.4.0
-> `kernel.guard()` and `register_tool()` are on `main` and
-> ship in the next release. Until then, build the SDK from a clone
-> (`maturin develop --release --features python`).
-
 `kernel.guard` puts an ordinary Python function behind the kernel. Every call
 is decided by policy and recorded, and a refused call never runs the function.
 

@@ -34,9 +34,6 @@ cargo bench --bench overhead
 maturin develop --release --features python && python benches/python_overhead.py
 ```
 
-`kernel.guard` is on `main` and not yet in the 0.4.0 release on PyPI; see
-[Status](status.md#on-main-not-yet-released).
-
 ## What changes the cost
 
 **Where the audit log is kept.** This is the largest factor. In memory is
@@ -70,7 +67,7 @@ limit for agents that legitimately make many calls.
 | Setting | Default | Effect |
 |---|---|---|
 | `max_execution_time` | 30 s | Wall-clock limit for one tool call. |
-| `resources.max_memory_mb` | 256 | Memory limit for one skill call. In 0.4.0 the manifest's `permissions.max_memory_mb` is not applied; on `main` a skill gets the smaller of the two. |
+| `resources.max_memory_mb` | 256 | Memory limit for one skill call. A skill gets the smaller of this and its manifest's `permissions.max_memory_mb`. |
 | `security.max_requests_per_minute` | 60 | Per-agent request rate. |
 | `policy.prompt_injection.max_input_length` | 100000 | Argument bytes the injection guard reads; longer calls are denied. |
 
@@ -82,11 +79,6 @@ Restart long-running processes on a schedule that suits your call volume.
 This is a known limitation ([Status](status.md#known-limitations)).
 
 ## Python
-
-In 0.4.0, two `execute_tool` calls on the same kernel at the same time, from
-different threads, fail with "Already borrowed". Frameworks that run a turn's
-tool calls in parallel, such as LangGraph, hit this. It is fixed on `main`.
-Until the next release, call the kernel from one thread at a time.
 
 ## Measuring
 

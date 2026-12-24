@@ -5,6 +5,20 @@ crate, the `vak-cli` command and the `verifiable-agent-kernel` Python
 package. The 0.1.0 to 1.0.0 headings in the
 [changelog](changelog.md) were internal milestones and were never published.
 
+## From 0.4.0 to 0.5.0
+
+0.5.0 closes security holes, so a few things that used to run are now refused.
+Check these before you upgrade; the [changelog](changelog.md) has the details.
+
+- LangChain and AutoGPT adapters deny any action you don't list in
+  `allowed_actions`.
+- A second process can't open a JSONL audit log that another one is writing.
+- A policy file with an unknown key, an effect other than `permit` or
+  `forbid`, or a `&&` or `||` condition no longer loads, and every call is
+  denied until you fix it. Wildcards inside quotes now match.
+- `vak mcp` takes the agent name from `--agent`.
+- `NeuroSymbolicPipeline` needs an executor.
+
 ## From one release to the next
 
 1. Read the release's entry in the [changelog](changelog.md) for anything

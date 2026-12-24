@@ -15,8 +15,7 @@ pip install maturin && maturin develop
 python examples/code_auditor_python.py
 ```
 
-It needs the SDK from `main`: `kernel.guard` came after 0.4.0, so the PyPI
-package can't run it until the next release.
+It needs version 0.5.0 or later of the SDK, which added `kernel.guard`.
 
 The agent audits a small sample project written to a temporary directory:
 `app.py` with planted problems, a clean `safe.py`, and a `.env` with a fake

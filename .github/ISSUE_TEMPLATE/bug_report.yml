@@ -31,7 +31,7 @@ body:
     id: version
     attributes:
       label: VAK version
-      placeholder: "0.4.0, or a commit"
+      placeholder: "0.5.0, or a commit"
     validations:
       required: true
   - type: dropdown

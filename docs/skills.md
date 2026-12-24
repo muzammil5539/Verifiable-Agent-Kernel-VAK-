@@ -21,8 +21,8 @@ flowchart LR
 
 ## What the sandbox gives a skill
 
-- **Memory:** up to `resources.max_memory_mb` (default 256 MB). On `main`
-  (unreleased), a skill also gets no more than its manifest's
+- **Memory:** up to `resources.max_memory_mb` (default 256 MB). A skill
+  also gets no more than its manifest's
   `permissions.max_memory_mb`, which is 64 MB when the manifest doesn't set
   it, or a smaller limit the call asks for, the
   [policy sets](policies.md#memory-limits), a [guard](policies.md#guards)

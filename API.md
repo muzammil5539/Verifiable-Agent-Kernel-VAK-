@@ -1,6 +1,6 @@
 # VAK API Reference
 
-> An overview of the public API of VAK 0.4.0. The generated reference for the
+> An overview of the public API of VAK 0.5.0. The generated reference for the
 > Rust crate is on [docs.rs/vak](https://docs.rs/vak).
 
 ---
@@ -98,7 +98,7 @@ use vak::prelude::*;
 **Library version:**
 
 ```rust
-let version_str: &str = vak::VERSION;           // "0.4.0"
+let version_str: &str = vak::VERSION;           // "0.5.0"
 let (major, minor, patch) = vak::version();      // (1, 0, 0)
 ```
 
@@ -1874,8 +1874,7 @@ with kernel.session(AgentConfig(agent_id="temp", name="Temp")) as k:
 kernel.shutdown()
 ```
 
-`register_tool(name, func)` and `guard(agent_id)` are on `main` and not in
-the 0.4.0 package.
+`register_tool(name, func)` and `guard(agent_id)` are new in 0.5.0.
 
 ### Exception Hierarchy
 

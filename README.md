@@ -20,7 +20,7 @@ Think of it as the checkpoint at a building's door: the agent can ask for anythi
 | Command line and MCP server | `cargo install vak-cli`, or a prebuilt binary from the [releases page](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases) |
 | Python | `pip install verifiable-agent-kernel` (import `vak`) |
 
-The current release is 0.4.0. Building from source needs Rust 1.97 or later. See [Installation](https://vak-docs-muzammil-ff21.vercel.app/installation/) for features and platforms.
+The current release is 0.5.0. Building from source needs Rust 1.97 or later. See [Installation](https://vak-docs-muzammil-ff21.vercel.app/installation/) for features and platforms.
 
 ## What it does
 
@@ -127,7 +127,7 @@ List the file in `policy.policy_paths`. See [Writing policies](https://vak-docs-
 
 ## Status
 
-VAK is young. What ships in 0.4.0:
+VAK is young. What ships in 0.5.0:
 
 | Area | State |
 |---|---|
@@ -140,9 +140,9 @@ VAK is young. What ships in 0.4.0:
 | Information-flow labels | Opt-in |
 | PRM scoring, tree search, Z3 gateway | Heuristic or standalone: signals, not guarantees |
 | Zero-knowledge proofs | Experimental, behind `experimental-zk`. Not a sound proof system |
-| Swarm voting | Standalone, not Byzantine fault tolerant; signed quorum approval of calls is opt-in on `main` (`policy.quorum`) |
+| Swarm voting | Standalone, not Byzantine fault tolerant; signed quorum approval of calls is opt-in (`policy.quorum`) |
 
-The [status page](https://vak-docs-muzammil-ff21.vercel.app/status/) has the full list, the known limitations, what is on `main` but not released, and what is in development.
+The [status page](https://vak-docs-muzammil-ff21.vercel.app/status/) has the full list, the known limitations and what is in development.
 
 ## Documentation
 

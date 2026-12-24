@@ -112,7 +112,7 @@ The tool ran and failed, so the exit code is 4. The call is still in the log,
 with its receipt. Check the arguments: `calculator` takes
 `{"operation":"add","operands":[1,2]}`.
 
-From Python 0.4.0, `execute_tool` wraps the arguments as
+From Python, `execute_tool` wraps the arguments as
 `{"action": ..., "params": ...}`, so built-in tools that read top-level
 arguments, like `calculator`, fail this way. `echo` works. See
 [Status](status.md#known-limitations).
@@ -164,12 +164,8 @@ process runs. Archive old logs and start new ones on a schedule.
 
 ## Python
 
-**`execute_tool` raises "Already borrowed".** Two threads called the same
-kernel at once. 0.4.0 doesn't allow this; it is fixed on `main`. Until the
-next release, call the kernel from one thread.
-
-**`AttributeError` on `guard` or `register_tool`.** Both are on `main`, not in
-0.4.0. Build from source to use them, or wait for the next release.
+**`execute_tool` raises "Already borrowed", or `guard` and `register_tool`
+are missing.** You have 0.4.0. Run `pip install -U verifiable-agent-kernel`.
 
 **`ModuleNotFoundError: No module named 'vak'`.** Install the package with
 `pip install verifiable-agent-kernel`. The import name is `vak`.

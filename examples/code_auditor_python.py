@@ -20,9 +20,8 @@ and needs no model or API key. With a real agent, the model picks these calls
 and the guarded functions are handed to its framework as tools; the kernel's
 part doesn't change.
 
-Prerequisites: the native kernel module, built from main. ``kernel.guard``
-came after 0.4.0, so the PyPI package can't run this yet:
-    pip install maturin && maturin develop
+Prerequisites: version 0.5.0 or later, which added ``kernel.guard``:
+    pip install -U verifiable-agent-kernel
 
 Run with:
     python examples/code_auditor_python.py

@@ -1,6 +1,6 @@
 # Status and roadmap
 
-VAK 0.4.0 is the first public release, and it is alpha software. The request
+VAK is alpha software, and 0.5.0 is the current release. The request
 path, policy, audit log and sandbox are built, tested through
 `Kernel::execute`, and covered by CI. Several modules around that core are
 research code: some are heuristics, some are stubs, and a few are known not to
@@ -21,7 +21,7 @@ each problem with file and line evidence.
 | **Experimental** | Behind a feature flag that is off by default. Do not rely on it. |
 | **Standalone** | Works as a library module, but `Kernel::execute` never calls it. |
 
-## What ships in 0.4.0
+## What ships in 0.5.0
 
 ### Core
 
@@ -66,7 +66,7 @@ each problem with file and line evidence.
 | Zero-knowledge proofs | Experimental | Feature `experimental-zk`. **Not a proof system**: any 64-character hex response verifies (finding V1). |
 | Memory tiers (working, episodic, semantic) | Standalone | Episodic tier is Merkle-chained. Vector search is a brute-force scan; the HNSW and IVF options are not implemented (finding M1). |
 | Sparse Merkle tree | Standalone | Fixed and tested ([ADR 0015](adr/0015-sparse-merkle-tree-derives-every-node-and-checks-proofs.md)), not on the request path. |
-| Quorum approval for high-risk tools | On the call path, on `main` (unreleased) | `policy.quorum` lists voters' Ed25519 keys and the tools whose calls need their signed approval; `QuorumGuard` (feature `swarm`, assurance `checked`) runs a call once enough voters approved that exact call and spends their votes ([ADR 0026](adr/0026-high-risk-calls-can-wait-for-a-quorum-of-signed-votes.md)). |
+| Quorum approval for high-risk tools | On the call path | `policy.quorum` lists voters' Ed25519 keys and the tools whose calls need their signed approval; `QuorumGuard` (feature `swarm`, assurance `checked`) runs a call once enough voters approved that exact call and spends their votes ([ADR 0026](adr/0026-high-risk-calls-can-wait-for-a-quorum-of-signed-votes.md)). |
 | Swarm voting and consensus | Standalone | Unsigned single-round tally; not Byzantine fault tolerant (finding S1). For signed approval of calls, use `policy.quorum`. Sycophancy detection measures vote entropy only (S2). |
 | A2A messaging | Standalone | An in-process message bus, not the A2A HTTP protocol; signatures are not set or checked (finding I2). |
 | `SecretScrubber` | Standalone | Feature `secret-scrubbing`, off by default. Redacts correctly, but nothing in the kernel calls it: tool calls and the audit log aren't scrubbed. |
@@ -104,7 +104,7 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
 
 ## Known limitations
 
-These hold in 0.4.0 and on `main`.
+These hold in 0.5.0.
 
 - **The audit log grows without limit.** `audit.max_log_size_bytes` and
   `audit.retention_count` are read but not applied, and the kernel keeps every
@@ -124,21 +124,20 @@ These hold in 0.4.0 and on `main`.
 - **Python `from_config` with the default memory limit can't run tools.**
   A config file without `resources.max_memory_mb` gives skills 256 MiB, but
   `AgentConfig.memory_limit_bytes` defaults to 128 MiB, and `execute_tool`
-  refuses a call whose limit is below the kernel's. Set
+  refuses a built-in or function call whose limit is below the kernel's. Set
   `resources.max_memory_mb: 128` in the file, or pass a larger
-  `memory_limit_bytes`. On `main`, the same setup still refuses calls to
-  built-in tools and Python functions.
+  `memory_limit_bytes`. WASM skills run under this setup; only built-in tools
+  and Python functions are refused.
 - **`require_registered_agents` and the `vak` command.** The command
   registers no agents, so with this setting on it refuses every call.
 - **`vak check` decides from the rules alone.** It doesn't run guards, so a
   call it allows can still be refused by a guard at `vak run`.
 
-## On `main`, not yet released
+## New in 0.5.0
 
-These are merged and tested but came after 0.4.0, so the crates.io and PyPI
-packages don't have them yet. They ship in the next release; the
-`[Unreleased]` section of the [changelog](changelog.md) has the details.
-This documentation is built from `main`, so pages that use them say so.
+0.5.0 fixes security problems in 0.4.0, so upgrade. The
+[changelog](changelog.md) lists the fixes and the behavior changes to check
+first. It also adds:
 
 - `kernel.guard()` and `register_tool()` in the Python SDK, which put your own
   Python functions behind the kernel, and examples for LangGraph, the OpenAI
@@ -147,14 +146,13 @@ This documentation is built from `main`, so pages that use them say so.
   findings are guarded tools, and the policy refuses its attempts to read
   `.env` or write files.
 - `SecretScrubber` is behind a new `secret-scrubbing` feature, off by
-  default, since nothing in the kernel calls it. Code that imports it from
-  0.4.0 needs the feature turned on.
+  default, since nothing in the kernel calls it. Code that imports it needs
+  the feature turned on.
 - Measured per-call overhead: about 30 µs for an allowed call with the log in
   memory, about 0.5 ms with the log flushed to disk
   ([details](performance-tuning.md#what-vak-costs-per-call)).
 - `vak mcp --agent NAME` binds the server to one agent, so a client can't
-  switch identity to reset its budget or drop its label. In 0.4.0 each call
-  names its own agent.
+  switch identity to reset its budget or drop its label.
 - Two Python `execute_tool` calls at once no longer fail with "Already
   borrowed".
 - Randomized tests and nightly fuzzing for everything a verifier reads:

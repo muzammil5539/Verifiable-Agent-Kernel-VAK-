@@ -4,8 +4,7 @@ The `verifiable-agent-kernel` package puts the Rust kernel in your Python
 process. Every tool call goes through the kernel's policy, is recorded in its
 audit log before and after it runs, and comes back with a signed receipt.
 
-The package version follows the crate: 0.4.0 is the current release. Features
-marked **unreleased** are on `main` and will be in the next release.
+The package version follows the crate: 0.5.0 is the current release.
 
 ## Installation
 
@@ -68,8 +67,8 @@ JSON file the `vak` command reads (see [Configuration](configuration.md)):
 kernel = VakKernel.from_config("vak.yaml")
 ```
 
-In 0.4.0, a file that leaves `resources.max_memory_mb` at its default of 256
-makes `execute_tool` refuse every call, because each agent's
+A file that leaves `resources.max_memory_mb` at its default of 256 makes
+`execute_tool` refuse calls to built-in tools and Python functions, because each agent's
 `memory_limit_bytes` defaults to 128 MiB. Add this to the file:
 
 ```yaml
@@ -89,7 +88,7 @@ kernel = VakKernel(config=KernelConfig(
 ```
 
 `KernelConfig` can't name trusted skill keys; use a config file for skills.
-On `main` (unreleased), `SecurityConfig(tool_memory_limits={"scrape_*": 16 * 1024 * 1024})`
+`SecurityConfig(tool_memory_limits={"scrape_*": 16 * 1024 * 1024})`
 caps the memory of the skills a pattern names, in bytes, as
 `security.tool_memory_limit_bytes` does in a config file.
 
@@ -166,19 +165,14 @@ See [Writing policies](policies.md) for the rule language.
   `success=False` with `error` set.
 - `timeout_ms` (default 5000) applies when it is tighter than the kernel's
   `max_execution_time`.
-- In 0.4.0, `memory_limit_bytes` can't be below the kernel's
-  `resources.max_memory_mb`; such a call is refused and nothing runs. On
-  `main` (unreleased), a WASM skill runs under the smallest of
-  `memory_limit_bytes`, the kernel's limit and the limit in its manifest. A
-  built-in tool or a Python function runs in your process, where a per-call
-  limit can't hold, so a tighter limit on one of those is still refused and
-  nothing runs.
-- In 0.4.0, two calls on one kernel at the same time, from different threads,
-  fail with "Already borrowed". This is fixed on `main`.
+- A WASM skill runs under the smallest of `memory_limit_bytes`, the kernel's
+  `resources.max_memory_mb` and the limit in its manifest. A built-in tool or
+  a Python function runs in your process, where a per-call limit can't hold,
+  so a limit below the kernel's on one of those is refused and nothing runs.
 
-## Information-flow labels (unreleased)
+## Information-flow labels
 
-On `main`, `PolicyConfig(labels=LabelConfig(enabled=True))` turns on the
+`PolicyConfig(labels=LabelConfig(enabled=True))` turns on the
 kernel's labels ([ADR 0014](adr/0014-information-flow-labels-per-agent-that-only-rise.md)).
 Each agent then has a label that only rises, every response carries the
 result's label, and policies can read the label of a call's arguments.
@@ -238,9 +232,9 @@ A handle works only for the agent it was held for; any other handle raises
 `PolicyViolationError`. Each agent holds at most 1024 values and 64 MiB.
 With labels off, `hold=True` raises `ToolExecutionError`.
 
-## Running your own functions (unreleased)
+## Running your own functions
 
-On `main`, `kernel.guard(agent_id)` wraps a Python function so every call goes
+`kernel.guard(agent_id)` wraps a Python function so every call goes
 through policy, the rate limit and the audit log, and a refused call never
 runs it. It keeps the function's name, docstring and signature, so framework
 tool decorators see the same schema. `kernel.register_tool(name, func)` does
@@ -253,7 +247,7 @@ def lookup_customer(customer_id: str) -> dict:
     ...
 ```
 
-Neither is in 0.4.0. See [Agent frameworks](integrations.md) for LangGraph,
+See [Agent frameworks](integrations.md) for LangGraph,
 the OpenAI Agents SDK and the Claude Agent SDK.
 
 ## Skills

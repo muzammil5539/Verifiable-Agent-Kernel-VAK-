@@ -8,7 +8,7 @@ VAK comes in three forms. Pick the one that matches how your agent runs.
 | Run calls, verify logs, or serve MCP from a shell | The [`vak` command](cli.md) |
 | Put Python tools behind the kernel | The [`verifiable-agent-kernel`](https://pypi.org/project/verifiable-agent-kernel/) package |
 
-All three are version 0.4.0 and use the same kernel, configuration format and
+All three are version 0.5.0 and use the same kernel, configuration format and
 audit log format.
 
 ## Rust library
@@ -23,7 +23,7 @@ or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-vak = "0.4"
+vak = "0.5"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 serde_json = "1"
 ```
@@ -52,7 +52,7 @@ The default features are `wasm` (the Wasmtime sandbox and signed skills) and
 For the smallest build, the trusted core alone without Wasmtime:
 
 ```toml
-vak = { version = "0.4", default-features = false }
+vak = { version = "0.5", default-features = false }
 ```
 
 ## Command line tool
@@ -63,10 +63,10 @@ and Windows (x86_64) are attached to each
 with a `SHA256SUMS` file to check them against.
 
 ```bash
-curl -LO https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases/download/v0.4.0/vak-0.4.0-x86_64-unknown-linux-gnu.tar.gz
-curl -LO https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases/download/v0.4.0/SHA256SUMS
+curl -LO https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases/download/v0.5.0/vak-0.5.0-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases/download/v0.5.0/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
-tar xzf vak-0.4.0-x86_64-unknown-linux-gnu.tar.gz
+tar xzf vak-0.5.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 Or build it with Cargo:

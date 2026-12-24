@@ -116,7 +116,7 @@ Each rule has:
 | `principal`, `action`, `resource` | Patterns, matched against the call. |
 | `conditions` | Optional. Every condition must hold for the rule to apply. |
 | `description` | Optional. Used in the decision's reason. |
-| `memory_limit_bytes` | Optional, on `permit` rules only, and on `main` (unreleased). See [Memory limits](#memory-limits). |
+| `memory_limit_bytes` | Optional, on `permit` rules only. See [Memory limits](#memory-limits). |
 
 ### How a call is evaluated
 
@@ -139,7 +139,7 @@ treats it as not holding and doesn't grant.
 
 ### Memory limits
 
-On `main` (unreleased), a `permit` rule can cap the memory a call it allows
+A `permit` rule can cap the memory a call it allows
 may use:
 
 ```yaml
@@ -281,7 +281,7 @@ supplies, and denies any request that doesn't match the schema. Agent
 attributes must be declared in the schema too, or that agent's calls are
 denied.
 
-On `main` (unreleased), a `permit` policy can set a memory limit with an
+A `permit` policy can set a memory limit with an
 annotation, which works as [`memory_limit_bytes`](#memory-limits) does in
 YAML rules. When several permitting policies set one, the smallest holds:
 
@@ -378,7 +378,7 @@ what's left.
 ## Guards
 
 Guards run after policy allows a call, and can only narrow that decision:
-deny it, ask for escalation, or, on `main` (unreleased), let it through under
+deny it, ask for escalation, or let it through under
 a memory limit. They never turn a denial into an allow or loosen a limit.
 The built-in guards are turned on in configuration
 ([ADR 0021](adr/0021-reasoner-guards-are-turned-on-by-configuration.md)):
