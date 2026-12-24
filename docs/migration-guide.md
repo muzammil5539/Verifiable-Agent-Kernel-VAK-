@@ -18,6 +18,11 @@ Check these before you upgrade; the [changelog](changelog.md) has the details.
   denied until you fix it. Wildcards inside quotes now match.
 - `vak mcp` takes the agent name from `--agent`.
 - `NeuroSymbolicPipeline` needs an executor.
+- The kernel won't start with `security.require_signed_requests: true`, or
+  with `audit.max_log_size_bytes` or `audit.retention_count` changed from
+  their defaults. Remove those lines.
+- You can't go back. 0.4.0 can't verify an audit log that 0.5.0 has written
+  to, so keep a copy of the log before you upgrade.
 
 ## From one release to the next
 

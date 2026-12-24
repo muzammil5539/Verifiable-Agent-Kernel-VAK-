@@ -27,6 +27,12 @@ Before you upgrade, check these behavior changes:
   quotes now match, so check what your `permit` and `forbid` rules cover.
 - **`vak mcp` takes the agent name from `--agent`**, not from each call.
 - **`NeuroSymbolicPipeline` needs an executor** (`with_executor`).
+- **Some settings now stop the kernel from starting:**
+  `security.require_signed_requests: true`, and `audit.max_log_size_bytes` or
+  `audit.retention_count` changed from their defaults. None of them did
+  anything in 0.4.0.
+- **Keep a copy of your audit log.** 0.4.0 can't verify a log that 0.5.0 has
+  written to, because entries have a new `call` field.
 - Rust code that builds some public structs with struct literals needs new
   fields; see **Breaking** below.
 
@@ -43,6 +49,9 @@ Before you upgrade, check these behavior changes:
 - Wildcards inside quotes now match: `Tool::"calc*"` and the shipped forbids for `.env`, SSH and AWS files were compared literally and never fired. A `*` matches anywhere in a rule pattern, so a `permit` rule written that way now grants what it says. No permit rule grants a file path containing a `..` segment.
 - wasmtime 51.0.2 (was 51.0.1) fixes RUSTSEC-2026-0691, 0692 and 0693, three sandbox bugs published on December 17 that can let a guest abort the host or, under the Winch compiler, corrupt host memory. VAK builds wasmtime with Cranelift only, so the Winch bug can't reach it, but the async stack bug can. The minimum version in `Cargo.toml` now asks for the fixed release.
 - MCP: the agent is bound to the server instead of taken from each tool call. Before, a client could send a new `agent_id` to get a fresh budget, drop its information-flow label and split its audit trail. `vak mcp` takes `--agent NAME` (default `anonymous`), and `create_vak_mcp_server_for_agent` does the same in the library. A call that sends a different `agent_id` is refused before policy or a skill sees it; naming the bound agent, by name or UUID, still works. `agent_id` is gone from the tools' input schemas.
+- **Breaking:** quorum votes are bound to one kernel instance, so a vote can't be replayed on another copy of the kernel or after a restart.
+- Refusals by argument limits and Datalog rules no longer quote argument values, which the audit log then kept.
+- **Breaking:** `security.require_signed_requests: true` refuses to start, since request signatures are never checked.
 
 ### Added
 
@@ -71,6 +80,9 @@ Before you upgrade, check these behavior changes:
 - A skill registry to install from (ADR 0027). `sandbox::marketplace_registry::RegistryStore` keeps one in a directory: `add_publisher` lists a publisher's Ed25519 key, and `publish` takes a packaged skill only if that publisher signed it over its module, its name and version are new (a version is never replaced, only yanked), and every dependency range matches a published version. `check` re-checks every stored module against its hash and signature. `sandbox::marketplace_server::serve`, behind the new `registry-server` feature (in `full`), serves it read-only over the HTTP API `MarketplaceClient` speaks, with limits on connections, request time and search bodies. In the CLI, `vak registry init/add-publisher/publish/yank/unyank/check/serve` keeps and serves one, and `vak skill package`, `vak skill search` and `vak skill install` package a skill, search a registry and install from it, refusing anything a trusted key didn't sign (exit 5). Reviews and ratings aren't kept.
 - Argument limits for high-risk tools (ADR 0025). `policy.argument_limits` names a YAML or JSON file that lists tools, by name or pattern, and the constraints their arguments must meet (`LESS_THAN`, `BETWEEN`, `IN`, `NOT_IN`, `MATCHES`, `FORBIDDEN`, `IMPLIES` and the rest; `a.b` reads a nested field). `reasoner::ArgumentLimitGuard`, assurance `checked`, runs after the Datalog guard: a call that meets every limit passes, so `min_assurance: {transfer_funds: checked}` runs a transfer only if its limits held; one that breaks a limit, or lacks a field a limit reads, is denied; other tools are left to the other guards. It evaluates in Rust and needs no `z3` binary. Every item of a list is checked, paths containing `..` are refused, pattern characters are read literally, and `EQUALS`, `IN` and their negations refuse a value of another kind. A file that can't load, or checks nothing, stops the kernel from building. Needs the `reasoner` feature.
 - Quorum approval for high-risk tools (ADR 0026, finding S1). `policy.quorum` names a YAML or JSON file of voters, each an agent id with an Ed25519 public key, and the tools whose calls need their approval, with a rule: `majority`, `supermajority`, `unanimous`, `bft` (`ceil((n+f+1)/2)` with `f = (n-1)/3`) or `{ at_least: k }`. A voter signs a `swarm::quorum::QuorumVote` over the call's digest (kernel name, agent, tool and canonical arguments; `Kernel::quorum_call_digest`) and the kernel takes it with `Kernel::submit_quorum_vote`, which checks the signature and age, refuses a replayed signature, and records the vote, signature included, in the audit log as `quorum.vote`. `swarm::QuorumGuard`, assurance `checked`, runs after the reasoner guards: it passes a call once enough of the tool's voters approved it and spends the approvals, denies it once rejections put the rule out of reach, and otherwise refuses it with the digest to sign. A file that can't load, or checks nothing, stops the kernel from building. Needs the `swarm` feature.
+- Each audit entry for a tool call records which call it is about: its request id and a SHA-256 of its arguments. The log doesn't hold the arguments. 0.4.0 can't verify entries with the new `call` field.
+- `vak audit verify --head FILE --public-key HEX` fails unless every entry that a saved signed head covers is still in the log, so a truncated or emptied log is caught.
+- Python: `audit_signing_key_path` signs audit tree heads with your own key.
 
 ### Changed
 
@@ -85,11 +97,17 @@ Before you upgrade, check these behavior changes:
 - A WASM skill's manifest `max_memory_mb` (64 MiB when unset) is now enforced when it is below the kernel's limit. Skills used to get the kernel's limit whatever the manifest said. `ToolRequest` has a new public field, so code that builds it with struct literal syntax needs `memory_limit_bytes: None`.
 - YAML is read and written with `serde-saphyr` instead of the deprecated `serde_yaml`. This drops `unsafe-libyaml` (RUSTSEC-2024-0449) from the dependency tree. Written manifests now quote version strings such as `"1.0.0"`.
 - `VerifyPlanToolHandler` is now a struct with `new(agent)` and `Default`, not a unit struct. `ExecuteSkillToolHandler::for_agent(kernel, agent)` is new; `new(kernel)` acts for `anonymous`.
+- **Breaking:** changing `audit.max_log_size_bytes` or `audit.retention_count` from its default refuses to start. The log is never rotated, so neither was ever applied.
+- Python: functions registered with `register_tool` or `guard` have no time limit, and agents have no memory limit unless you set one.
 
 ### Fixed
 
 - `AsyncPipeline` lost every audit entry: it dropped the audit queue's receiver as soon as it made it, so each `AsyncAuditEntry` went nowhere without a sign. `AsyncPipeline::take_audit_receiver` now hands out the receiver (call it before `run`). An entry that can't be queued, because the queue is full or nobody reads it, is counted in the new `MetricsSnapshot::audit_dropped` and logged once as a warning; the request still runs.
 - Python: two `execute_tool` calls at once (LangGraph runs a turn's tool calls on separate threads) failed with "Already borrowed". They now share the kernel.
+- Python: the built-in `calculator` and `data_processor` tools run.
+- Python: a function still running is no longer reported as timed out.
+- MCP: a notification gets no reply and runs nothing.
+- A running tool no longer blocks registering tools or other calls.
 
 ## [0.4.0] - 2026-12-12
 
