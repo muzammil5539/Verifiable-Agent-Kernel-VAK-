@@ -463,7 +463,11 @@ impl Decision {
 }
 
 /// A Cedar-style policy rule (simplified representation)
+///
+/// A key the struct doesn't have fails to load, so a misspelt `conditions`
+/// can't turn a guarded rule into an unguarded one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CedarRule {
     /// Unique rule ID
     pub id: String,
@@ -489,6 +493,7 @@ pub struct CedarRule {
 
 /// Policy set containing multiple rules
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct PolicySet {
     /// Policy rules
     pub rules: Vec<CedarRule>,
@@ -520,22 +525,39 @@ impl PolicySet {
     }
 }
 
-/// Parses a YAML policy set and checks what the types can't: only a permit
-/// rule takes a memory limit, since a forbid rule never lets a call run.
+/// Parses a YAML policy set and checks what the types can't.
+///
+/// Anything the enforcer would not act on is refused here rather than ignored:
+/// an unknown key, an effect other than `permit` or `forbid`, a condition it
+/// can't read, and a memory limit on a forbid rule (which never lets a call
+/// run).
 pub fn parse_policy_set(content: &str) -> EnforcerResult<PolicySet> {
     let policy_set: PolicySet =
         serde_saphyr::from_str(content).map_err(|e| EnforcerError::InvalidPolicy(e.to_string()))?;
-    if let Some(rule) = policy_set
-        .rules
-        .iter()
-        .find(|rule| rule.effect != "permit" && rule.memory_limit_bytes.is_some())
-    {
-        return Err(EnforcerError::InvalidPolicy(format!(
-            "rule '{}' is a {} rule with a memory_limit_bytes; only a permit rule takes one",
-            rule.id, rule.effect
-        )));
+    for rule in &policy_set.rules {
+        check_rule(rule)
+            .map_err(|e| EnforcerError::InvalidPolicy(format!("rule '{}' {e}", rule.id)))?;
     }
     Ok(policy_set)
+}
+
+/// What is wrong with a rule that parsed, if anything.
+fn check_rule(rule: &CedarRule) -> Result<(), String> {
+    if rule.effect != "permit" && rule.effect != "forbid" {
+        return Err(format!(
+            "has the effect '{}'; write 'permit' or 'forbid'",
+            rule.effect
+        ));
+    }
+    if rule.effect == "forbid" && rule.memory_limit_bytes.is_some() {
+        return Err(
+            "is a forbid rule with a memory_limit_bytes; only a permit rule takes one".to_string(),
+        );
+    }
+    for condition in &rule.conditions {
+        parse_condition(condition).map_err(|e| format!("has a bad condition: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Default deny policy set used when no policies are loaded
@@ -880,9 +902,11 @@ impl CedarEnforcer {
         let action_uid = action.to_action_uid();
         let resource_uid = resource.to_entity_uid();
 
-        // Check for explicit forbid rules first (forbid overrides permit)
+        // Check for explicit forbid rules first (forbid overrides permit).
+        // Loading refuses any other effect; a rule added in code with one is
+        // treated as a forbid, never ignored.
         for rule in &policies.rules {
-            if rule.effect != "forbid"
+            if rule.effect == "permit"
                 || !self.rule_matches(rule, &principal_uid, &action_uid, &resource_uid)
             {
                 continue;
@@ -1034,6 +1058,10 @@ pub enum ConditionError {
     #[error("malformed condition '{0}' (expected: <operand> <op> <operand>)")]
     Malformed(String),
 
+    /// The condition joins comparisons, which one line can't do.
+    #[error("compound condition '{0}': write each comparison as its own entry in conditions")]
+    Compound(String),
+
     /// The comparison operator is not supported.
     #[error("unsupported operator '{0}'")]
     UnsupportedOperator(String),
@@ -1074,70 +1102,135 @@ fn evaluate_condition(
     resource: &Resource,
     context: Option<&PolicyContext>,
 ) -> Result<bool, ConditionError> {
-    let expr = condition.trim();
+    let (left, op, right) = parse_condition(condition)?;
 
-    let (raw_left, op, raw_right) = split_condition(expr)?;
-
-    let left = resolve_operand(raw_left, principal, resource, context)?;
-    let right = resolve_operand(raw_right, principal, resource, context)?;
+    let left = resolve_operand(&left, principal, resource, context)?;
+    let right = resolve_operand(&right, principal, resource, context)?;
 
     compare(&left, op, &right)
 }
 
-/// Splits `a == b` into its three parts, preferring the longest operator so
-/// that `>=` is not mistaken for `>`.
-fn split_condition(expr: &str) -> Result<(&str, &str, &str), ConditionError> {
-    for op in CONDITION_OPERATORS {
-        if let Some(idx) = expr.find(op) {
-            let left = expr[..idx].trim();
-            let right = expr[idx + op.len()..].trim();
-            if left.is_empty() || right.is_empty() {
-                return Err(ConditionError::Malformed(expr.to_string()));
+/// One side of a condition, as written.
+#[derive(Debug)]
+enum Operand<'a> {
+    Principal,
+    Resource,
+    PrincipalAttribute(&'a str),
+    ResourceAttribute(&'a str),
+    ContextField(&'a str),
+    Literal(serde_json::Value),
+}
+
+/// Reads `<operand> <op> <operand>`. Loading a policy and evaluating it share
+/// this, so a condition that loads is one the enforcer can read.
+fn parse_condition(
+    condition: &str,
+) -> Result<(Operand<'_>, &'static str, Operand<'_>), ConditionError> {
+    let (left, op, right) = split_condition(condition.trim())?;
+    Ok((parse_operand(left)?, op, parse_operand(right)?))
+}
+
+/// Splits `a == b` at its one operator. Operators inside quotes are text. A
+/// second operator, `&&` or `||` is refused: reading only the first comparison
+/// would drop the rest of the rule.
+fn split_condition(expr: &str) -> Result<(&str, &'static str, &str), ConditionError> {
+    let malformed = || ConditionError::Malformed(expr.to_string());
+    let mut quote = None;
+    let mut found: Option<(usize, &'static str)> = None;
+    let mut skip_to = 0;
+
+    for (idx, c) in expr.char_indices() {
+        if idx < skip_to {
+            continue;
+        }
+        if let Some(open) = quote {
+            if c == open {
+                quote = None;
             }
-            return Ok((left, op, right));
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            quote = Some(c);
+            continue;
+        }
+        let rest = &expr[idx..];
+        if rest.starts_with("&&") || rest.starts_with("||") {
+            return Err(ConditionError::Compound(expr.to_string()));
+        }
+        if let Some(op) = CONDITION_OPERATORS.iter().find(|op| rest.starts_with(**op)) {
+            if found.is_some() {
+                return Err(ConditionError::Compound(expr.to_string()));
+            }
+            found = Some((idx, *op));
+            skip_to = idx + op.len();
         }
     }
-    Err(ConditionError::Malformed(expr.to_string()))
+
+    let (idx, op) = found.ok_or_else(malformed)?;
+    let left = expr[..idx].trim();
+    let right = expr[idx + op.len()..].trim();
+    if quote.is_some() || left.is_empty() || right.is_empty() {
+        return Err(malformed());
+    }
+    Ok((left, op, right))
+}
+
+/// Reads one side of a condition.
+fn parse_operand(token: &str) -> Result<Operand<'_>, ConditionError> {
+    let unknown = || ConditionError::UnknownAttribute(token.to_string());
+    let attribute = |name: &'static str| {
+        token.strip_prefix(name).filter(|attr| {
+            !attr.is_empty()
+                && !attr.contains(|c: char| c.is_whitespace() || "\"'=!&|()".contains(c))
+        })
+    };
+
+    match token {
+        "principal" => Ok(Operand::Principal),
+        "resource" => Ok(Operand::Resource),
+        _ if token.starts_with("principal.") => attribute("principal.")
+            .map(Operand::PrincipalAttribute)
+            .ok_or_else(unknown),
+        _ if token.starts_with("resource.") => attribute("resource.")
+            .map(Operand::ResourceAttribute)
+            .ok_or_else(unknown),
+        _ if token.starts_with("context.") => attribute("context.")
+            .map(Operand::ContextField)
+            .ok_or_else(unknown),
+        _ => parse_literal(token)
+            .map(Operand::Literal)
+            .ok_or_else(unknown),
+    }
 }
 
 /// Resolves one side of a comparison to a JSON value.
 fn resolve_operand(
-    token: &str,
+    operand: &Operand<'_>,
     principal: &Principal,
     resource: &Resource,
     context: Option<&PolicyContext>,
 ) -> Result<serde_json::Value, ConditionError> {
-    // Bare entity references compare by UID, which is what makes
-    // `resource.owner == principal` express ownership.
-    match token {
-        "principal" => return Ok(serde_json::Value::String(principal.to_entity_uid())),
-        "resource" => return Ok(serde_json::Value::String(resource.to_entity_uid())),
-        _ => {}
-    }
-
-    if let Some(attr) = token.strip_prefix("principal.") {
-        return principal
+    let unknown = |name: String| ConditionError::UnknownAttribute(name);
+    match operand {
+        // Bare entity references compare by UID, which is what makes
+        // `resource.owner == principal` express ownership.
+        Operand::Principal => Ok(principal.to_entity_uid().into()),
+        Operand::Resource => Ok(resource.to_entity_uid().into()),
+        Operand::PrincipalAttribute(attr) => principal
             .attributes
-            .get(attr)
+            .get(*attr)
             .cloned()
-            .ok_or_else(|| ConditionError::UnknownAttribute(token.to_string()));
-    }
-
-    if let Some(attr) = token.strip_prefix("resource.") {
-        return resource
+            .ok_or_else(|| unknown(format!("principal.{attr}"))),
+        Operand::ResourceAttribute(attr) => resource
             .attributes
-            .get(attr)
+            .get(*attr)
             .cloned()
-            .ok_or_else(|| ConditionError::UnknownAttribute(token.to_string()));
+            .ok_or_else(|| unknown(format!("resource.{attr}"))),
+        Operand::ContextField(field) => context
+            .and_then(|ctx| context_field(ctx, field))
+            .ok_or_else(|| unknown(format!("context.{field}"))),
+        Operand::Literal(value) => Ok(value.clone()),
     }
-
-    if let Some(field) = token.strip_prefix("context.") {
-        let ctx = context.ok_or_else(|| ConditionError::UnknownAttribute(token.to_string()))?;
-        return context_field(ctx, field)
-            .ok_or_else(|| ConditionError::UnknownAttribute(token.to_string()));
-    }
-
-    parse_literal(token).ok_or_else(|| ConditionError::UnknownAttribute(token.to_string()))
 }
 
 /// Reads a named field out of the dynamic policy context.
@@ -1174,10 +1267,10 @@ fn parse_literal(token: &str) -> Option<serde_json::Value> {
     if bytes.len() >= 2 {
         let first = bytes[0];
         let last = bytes[bytes.len() - 1];
-        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
-            return Some(serde_json::Value::String(
-                token[1..token.len() - 1].to_string(),
-            ));
+        let inner = token.get(1..token.len() - 1)?;
+        if (first == b'"' || first == b'\'') && first == last && !inner.contains(char::from(first))
+        {
+            return Some(serde_json::Value::String(inner.to_string()));
         }
     }
 
@@ -1190,9 +1283,14 @@ fn compare(
     op: &str,
     right: &serde_json::Value,
 ) -> Result<bool, ConditionError> {
+    let incomparable = || ConditionError::Incomparable {
+        left: left.to_string(),
+        op: op.to_string(),
+        right: right.to_string(),
+    };
     match op {
-        "==" => return Ok(left == right),
-        "!=" => return Ok(left != right),
+        "==" => return equals(left, right).ok_or_else(incomparable),
+        "!=" => return equals(left, right).map(|e| !e).ok_or_else(incomparable),
         _ => {}
     }
 
@@ -1209,11 +1307,7 @@ fn compare(
         _ => None,
     };
 
-    let ordering = ordering.ok_or_else(|| ConditionError::Incomparable {
-        left: left.to_string(),
-        op: op.to_string(),
-        right: right.to_string(),
-    })?;
+    let ordering = ordering.ok_or_else(incomparable)?;
 
     match op {
         ">" => Ok(ordering.is_gt()),
@@ -1221,6 +1315,24 @@ fn compare(
         "<" => Ok(ordering.is_lt()),
         "<=" => Ok(ordering.is_le()),
         other => Err(ConditionError::UnsupportedOperator(other.to_string())),
+    }
+}
+
+/// Whether two values are equal, or `None` when they are of different types.
+///
+/// `"true"` is not `true`, but answering "unequal" would let `!=` grant on a
+/// type mistake, so the caller treats it as unknown. `null` compares with
+/// anything.
+fn equals(left: &serde_json::Value, right: &serde_json::Value) -> Option<bool> {
+    use serde_json::Value;
+    match (left, right) {
+        (Value::Null, _) | (_, Value::Null) => Some(left == right),
+        // `1` and `1.0` are the same number.
+        (Value::Number(a), Value::Number(b)) if a.is_f64() != b.is_f64() => {
+            Some(a.as_f64() == b.as_f64())
+        }
+        _ if std::mem::discriminant(left) == std::mem::discriminant(right) => Some(left == right),
+        _ => None,
     }
 }
 
