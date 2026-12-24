@@ -37,7 +37,8 @@ flowchart LR
   at run time yet (finding K13 in the [status page](status.md)).
 
 A skill that runs out of memory, fuel or time stops, and the call is recorded
-as failed.
+as failed. So does a skill whose output has a `success` field that isn't
+`true`: the caller gets its `error` text, not a successful result.
 
 ## The module's interface
 

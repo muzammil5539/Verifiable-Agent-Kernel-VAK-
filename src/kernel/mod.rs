@@ -2088,6 +2088,15 @@ impl Kernel {
             }
         };
 
+        // JSON has no infinity or NaN: either would be written as `null` in
+        // a result reported as a success.
+        if !result.is_finite() {
+            return Err(KernelError::ToolExecutionFailed {
+                tool_name: "calculator".to_string(),
+                reason: "Result is out of range".to_string(),
+            });
+        }
+
         Ok(serde_json::json!({
             "operation": operation,
             "operands": operands,
@@ -2131,6 +2140,12 @@ impl Kernel {
                 }
 
                 let sum: f64 = numbers.iter().sum();
+                if !sum.is_finite() {
+                    return Err(KernelError::ToolExecutionFailed {
+                        tool_name: "data_processor".to_string(),
+                        reason: "Sum is out of range".to_string(),
+                    });
+                }
                 let count = numbers.len();
                 let mean = sum / count as f64;
                 let min = numbers.iter().cloned().fold(f64::INFINITY, f64::min);
@@ -2150,17 +2165,25 @@ impl Kernel {
                 "count": data.len()
             })),
             "filter" => {
-                let predicate = request
-                    .parameters
-                    .get("predicate")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("non_null");
+                // Left out means "non_null". Anything else that isn't a
+                // known predicate fails, rather than returning every value
+                // as if it had been filtered.
+                let predicate = match request.parameters.get("predicate") {
+                    None | Some(serde_json::Value::Null) => Some("non_null"),
+                    Some(value) => value.as_str(),
+                };
 
                 let filtered: Vec<&serde_json::Value> = match predicate {
-                    "non_null" => data.iter().filter(|v| !v.is_null()).collect(),
-                    "numbers" => data.iter().filter(|v| v.is_number()).collect(),
-                    "strings" => data.iter().filter(|v| v.is_string()).collect(),
-                    _ => data.iter().collect(),
+                    Some("non_null") => data.iter().filter(|v| !v.is_null()).collect(),
+                    Some("numbers") => data.iter().filter(|v| v.is_number()).collect(),
+                    Some("strings") => data.iter().filter(|v| v.is_string()).collect(),
+                    _ => {
+                        return Err(KernelError::ToolExecutionFailed {
+                            tool_name: "data_processor".to_string(),
+                            reason: "Unknown 'predicate': use non_null, numbers or strings"
+                                .to_string(),
+                        });
+                    }
                 };
 
                 Ok(serde_json::json!({

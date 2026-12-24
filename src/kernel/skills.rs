@@ -216,7 +216,13 @@ impl Skills {
         .await;
 
         let result = match joined {
-            Ok(Ok(result)) => Ok(result),
+            // A skill answers `{"success": false, "error": "..."}` when it
+            // can't do what was asked. That is a failed call: passing it on
+            // as a result would record, and sign, a success.
+            Ok(Ok(result)) => match reported_failure(&result) {
+                Some(reason) => Err(failed(reason)),
+                None => Ok(result),
+            },
             Ok(Err(SandboxError::Timeout(limit))) => Err(KernelError::Timeout {
                 timeout_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
             }),
@@ -236,6 +242,28 @@ impl Skills {
             origin: Origin::Skill,
         }
     }
+}
+
+/// The most of a skill's own error message that is kept.
+const MAX_SKILL_ERROR_CHARS: usize = 512;
+
+/// The failure a skill's output reports, if it reports one.
+///
+/// An output with no `success` field is a plain result. A `success` field that
+/// is anything but `true` is a failure, so a mistyped value can't pass.
+fn reported_failure(output: &serde_json::Value) -> Option<String> {
+    let success = output.get("success")?;
+    if success.as_bool() == Some(true) {
+        return None;
+    }
+    let reason: String = output
+        .get("error")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("no reason given")
+        .chars()
+        .take(MAX_SKILL_ERROR_CHARS)
+        .collect();
+    Some(format!("the skill reported failure: {reason}"))
 }
 
 /// Resolves the directory to load WASM skill manifests from when
