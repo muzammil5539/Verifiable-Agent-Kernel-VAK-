@@ -209,12 +209,18 @@ class Kernel:
     # -- Lifecycle --------------------------------------------------------
 
     @staticmethod
-    def default() -> "Kernel":
-        """A kernel with the default configuration, skills getting 128 MiB."""
+    def default(audit_signing_key_path: Optional[str] = None) -> "Kernel":
+        """A kernel with the default configuration, skills getting 128 MiB.
+
+        ``audit_signing_key_path`` names a secret key file from
+        ``vak keygen`` that signs audit tree heads; without it the key is new
+        for every kernel. The other constructors take it too."""
         ...
 
     @staticmethod
-    def from_config(path: str) -> "Kernel":
+    def from_config(
+        path: str, audit_signing_key_path: Optional[str] = None
+    ) -> "Kernel":
         """A kernel configured by the file at ``path`` (YAML, JSON or TOML).
 
         Raises:
@@ -224,7 +230,9 @@ class Kernel:
         ...
 
     @staticmethod
-    def from_settings(settings: Dict[str, Any]) -> "Kernel":
+    def from_settings(
+        settings: Dict[str, Any], audit_signing_key_path: Optional[str] = None
+    ) -> "Kernel":
         """A kernel with the default configuration and these settings.
 
         Keys: ``name``, ``allowed_tools`` (non-empty replaces the default

@@ -113,3 +113,24 @@ def test_a_config_file_with_the_default_memory_runs_built_ins(tmp_path):
     kernel = VakKernel.from_config(path)
     kernel.register_agent(AgentConfig(agent_id="a", name="A"))
     assert kernel.execute_tool("a", "echo", "say").success is True
+
+
+def test_receipts_are_signed_with_the_key_in_the_file(tmp_path):
+    from vak import VakKernel
+    from vak.exceptions import VakError
+
+    key = tmp_path / "audit.key"
+    key.write_text("11" * 32 + "\n")
+
+    heads = []
+    for _ in range(2):
+        kernel = VakKernel(audit_signing_key_path=key)
+        kernel.initialize()
+        heads.append(kernel.export_audit_receipt())
+    assert heads[0]["public_key"] == heads[1]["public_key"]
+    default = _vak_native.Kernel.default().export_audit_receipt()
+    assert default["public_key"] != heads[0]["public_key"]
+
+    key.write_text("not a key")
+    with pytest.raises(VakError, match="audit signing key"):
+        VakKernel(audit_signing_key_path=key).initialize()

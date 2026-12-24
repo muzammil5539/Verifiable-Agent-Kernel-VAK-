@@ -154,6 +154,19 @@ Once policy files are set:
 
 See [Writing policies](policies.md) for the rule language.
 
+## Signing receipts with your own key (unreleased)
+
+Without a key, each kernel signs its audit tree heads with a new one, so a
+receipt proves nothing about who signed it. Make a key once with
+`vak keygen audit.key`, keep the file secret, and give it to the kernel:
+
+```python
+kernel = VakKernel.from_config("vak.yaml", audit_signing_key_path="audit.key")
+```
+
+`vak pubkey audit.key` prints the public key to check receipts against.
+In 0.4.0 the key can't be set from Python.
+
 ## How `execute_tool` runs a tool
 
 - The tool receives `{"action": action, "params": parameters}`, the shape WASM

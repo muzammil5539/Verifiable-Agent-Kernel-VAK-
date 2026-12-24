@@ -123,6 +123,7 @@ class VakKernel:
         config_path: str | Path | None = None,
         *,
         config: KernelConfig | None = None,
+        audit_signing_key_path: str | Path | None = None,
     ) -> None:
         """
         Initialize a new VAK Kernel instance.
@@ -134,6 +135,10 @@ class VakKernel:
                 Its security and policy settings configure the kernel. Give
                 either a file or settings: a file together with non-default
                 settings is an error, so neither is silently ignored.
+            audit_signing_key_path: A secret key file written by
+                ``vak keygen``, which signs the audit tree heads, so a
+                receipt can be checked against a public key you already
+                hold. Without it the key is new for every kernel.
         """
         if config and config.config_path:
             self._config_path: Path | None = Path(config.config_path)
@@ -143,6 +148,9 @@ class VakKernel:
             self._config_path = None
 
         self._config = config or KernelConfig()
+        self._audit_signing_key_path = (
+            None if audit_signing_key_path is None else str(audit_signing_key_path)
+        )
         self._is_initialized = False
         self._native_kernel: Any = None
         self._registered_agents: dict[str, AgentConfig] = {}
@@ -150,12 +158,19 @@ class VakKernel:
         self._swarm = LocalSwarm()
 
     @classmethod
-    def from_config(cls, config_path: str | Path) -> VakKernel:
+    def from_config(
+        cls,
+        config_path: str | Path,
+        *,
+        audit_signing_key_path: str | Path | None = None,
+    ) -> VakKernel:
         """
         Create and initialize a kernel from a configuration file.
 
         Args:
             config_path: Path to the kernel's configuration file.
+            audit_signing_key_path: The key that signs audit tree heads, as
+                for ``VakKernel``.
 
         Returns:
             An initialized VakKernel instance.
@@ -163,7 +178,7 @@ class VakKernel:
         Raises:
             VakError: If the file can't be loaded or the kernel can't start.
         """
-        kernel = cls(config_path)
+        kernel = cls(config_path, audit_signing_key_path=audit_signing_key_path)
         kernel.initialize()
         return kernel
 
@@ -221,9 +236,13 @@ class VakKernel:
                 )
             try:
                 if self._config_path:
-                    self._native_kernel = native.Kernel.from_config(str(self._config_path))
+                    self._native_kernel = native.Kernel.from_config(
+                        str(self._config_path), self._audit_signing_key_path
+                    )
                 else:
-                    self._native_kernel = native.Kernel.from_settings(settings)
+                    self._native_kernel = native.Kernel.from_settings(
+                        settings, self._audit_signing_key_path
+                    )
             except Exception as e:
                 raise VakError(f"Failed to initialize kernel: {e}") from e
 

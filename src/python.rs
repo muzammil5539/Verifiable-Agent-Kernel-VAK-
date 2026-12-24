@@ -402,9 +402,28 @@ pub struct PyKernel {
     agents: HashMap<String, NativeAgent>,
 }
 
-/// Starts a runtime and, on it, a kernel configured by `config`.
+/// The audit signing key in the file at `path`: 32 bytes in hex, as
+/// `vak keygen` writes it.
 #[cfg(feature = "python")]
-fn native_kernel(config: KernelConfig) -> PyResult<(Arc<tokio::runtime::Runtime>, Arc<Kernel>)> {
+fn signing_key_from_file(path: &str) -> PyResult<ed25519_dalek::SigningKey> {
+    let bad = |why: String| PyValueError::new_err(format!("audit signing key '{path}': {why}"));
+    let text = std::fs::read_to_string(path).map_err(|e| bad(e.to_string()))?;
+    let bytes: [u8; 32] = hex::decode(text.trim())
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| bad("a secret key is 32 bytes (64 hex characters)".to_string()))?;
+    Ok(ed25519_dalek::SigningKey::from_bytes(&bytes))
+}
+
+/// Starts a runtime and, on it, a kernel configured by `config`, signing
+/// audit tree heads with the key in `key_path`, or with a new one if there
+/// is none.
+#[cfg(feature = "python")]
+fn native_kernel(
+    config: KernelConfig,
+    key_path: Option<&str>,
+) -> PyResult<(Arc<tokio::runtime::Runtime>, Arc<Kernel>)> {
+    let key = key_path.map(signing_key_from_file).transpose()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("vak-python")
@@ -412,7 +431,13 @@ fn native_kernel(config: KernelConfig) -> PyResult<(Arc<tokio::runtime::Runtime>
         .build()
         .map_err(|e| PyRuntimeError::new_err(format!("Failed to start the kernel runtime: {e}")))?;
     let kernel = runtime
-        .block_on(Kernel::new(config))
+        .block_on(async {
+            let mut builder = Kernel::builder(config);
+            if let Some(key) = key {
+                builder = builder.with_audit_signing_key(key);
+            }
+            builder.build().await
+        })
         .map_err(|e| PyRuntimeError::new_err(format!("Failed to start the kernel: {e}")))?;
     Ok((Arc::new(runtime), Arc::new(kernel)))
 }
@@ -606,10 +631,11 @@ impl PyKernel {
     /// A kernel with the default configuration, except that WASM skills get
     /// [`NATIVE_SKILL_MEMORY_MB`] of memory.
     #[staticmethod]
-    fn default() -> PyResult<Self> {
+    #[pyo3(signature = (audit_signing_key_path=None))]
+    fn default(audit_signing_key_path: Option<&str>) -> PyResult<Self> {
         let mut config = KernelConfig::default();
         config.resources.max_memory_mb = NATIVE_SKILL_MEMORY_MB;
-        let (runtime, kernel) = native_kernel(config)?;
+        let (runtime, kernel) = native_kernel(config, audit_signing_key_path)?;
         Ok(Self::from_kernel(runtime, kernel))
     }
 
@@ -621,11 +647,12 @@ impl PyKernel {
     /// `ValueError` if the file can't be read or parsed. There is no
     /// fallback to the default configuration.
     #[staticmethod]
-    fn from_config(path: &str) -> PyResult<Self> {
+    #[pyo3(signature = (path, audit_signing_key_path=None))]
+    fn from_config(path: &str, audit_signing_key_path: Option<&str>) -> PyResult<Self> {
         let config = KernelConfig::from_file(path).map_err(|e| {
             PyValueError::new_err(format!("Failed to load kernel config '{path}': {e}"))
         })?;
-        let (runtime, kernel) = native_kernel(config)?;
+        let (runtime, kernel) = native_kernel(config, audit_signing_key_path)?;
         Ok(Self::from_kernel(runtime, kernel))
     }
 
@@ -651,7 +678,11 @@ impl PyKernel {
     /// `ValueError` for an unknown key or a value of the wrong type, so a
     /// setting is never silently dropped.
     #[staticmethod]
-    fn from_settings(settings: Bound<'_, PyDict>) -> PyResult<Self> {
+    #[pyo3(signature = (settings, audit_signing_key_path=None))]
+    fn from_settings(
+        settings: Bound<'_, PyDict>,
+        audit_signing_key_path: Option<&str>,
+    ) -> PyResult<Self> {
         let settings = py_to_json(settings.as_any().clone())?;
         let serde_json::Value::Object(settings) = settings else {
             return Err(PyValueError::new_err("settings must be a dict"));
@@ -755,7 +786,7 @@ impl PyKernel {
                 }
             }
         }
-        let (runtime, kernel) = native_kernel(config)?;
+        let (runtime, kernel) = native_kernel(config, audit_signing_key_path)?;
         Ok(Self::from_kernel(runtime, kernel))
     }
 
