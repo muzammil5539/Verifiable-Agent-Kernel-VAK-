@@ -10,7 +10,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 # The highest minimum among dependencies: Wasmtime 51 needs 1.97.
 rust-version = "1.97"
