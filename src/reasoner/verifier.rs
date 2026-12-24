@@ -785,6 +785,7 @@ impl ConstraintVerifier {
             .get(field)
             .ok_or_else(|| VerificationError::MissingField(field.to_string()))?;
 
+        same_kind(field, value, std::slice::from_ref(expected))?;
         let elapsed_us = start_time.elapsed().as_micros() as u64;
 
         let is_equal = value == expected;
@@ -823,6 +824,7 @@ impl ConstraintVerifier {
             .get(field)
             .ok_or_else(|| VerificationError::MissingField(field.to_string()))?;
 
+        same_kind(field, value, allowed_values)?;
         let elapsed_us = start_time.elapsed().as_micros() as u64;
 
         let is_member = allowed_values.contains(value);
@@ -865,12 +867,24 @@ impl ConstraintVerifier {
         constraint_name: &str,
         start_time: std::time::Instant,
     ) -> Result<VerificationResult, VerificationError> {
-        // Check if "resource" field exists in context
-        let resource = context.get("resource").and_then(|v| v.as_string());
+        // Every resource the field names is checked: the value may be a list.
+        let mut names = Vec::new();
+        if let Some(value) = context.get("resource") {
+            resource_names(value, &mut names)?;
+        }
 
         let elapsed_us = start_time.elapsed().as_micros() as u64;
 
-        if let Some(res) = resource {
+        for res in names {
+            // An error, not a violation: `NOT` would turn a violation into a
+            // pass.
+            if !resources.is_empty() && has_parent_segment(res) {
+                return Err(VerificationError::TypeMismatch {
+                    field: "resource".to_string(),
+                    expected: "a path without '..' segments".to_string(),
+                    actual: "one with".to_string(),
+                });
+            }
             if self.check_forbidden(res, resources) {
                 let mut values = HashMap::new();
                 values.insert("resource".to_string(), res.into());
@@ -1021,6 +1035,88 @@ impl ConstraintVerifier {
                 elapsed_us,
             ))
         }
+    }
+}
+
+/// Refuses to compare `value` with literals none of which is of its kind.
+///
+/// `"0"` isn't equal to `0`, and `["rm"]` isn't equal to `"rm"`, so a
+/// `NOT_EQUALS` or `NOT_IN` limit would otherwise pass them.
+fn same_kind(
+    field: &str,
+    value: &ConstraintValue,
+    literals: &[ConstraintValue],
+) -> Result<(), VerificationError> {
+    let kind = |v: &ConstraintValue| match v {
+        ConstraintValue::Integer(_) | ConstraintValue::Float(_) => "number",
+        ConstraintValue::String(_) => "string",
+        ConstraintValue::Boolean(_) => "boolean",
+        ConstraintValue::List(_) => "list",
+    };
+    match literals.first() {
+        Some(first) if !literals.iter().any(|l| kind(l) == kind(value)) => {
+            Err(VerificationError::TypeMismatch {
+                field: field.to_string(),
+                expected: kind(first).to_string(),
+                actual: kind(value).to_string(),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The resources a `resource` value names: a string, or every string in a
+/// list. Anything else can't be checked against a pattern.
+fn resource_names<'a>(
+    value: &'a ConstraintValue,
+    names: &mut Vec<&'a str>,
+) -> Result<(), VerificationError> {
+    match value {
+        ConstraintValue::String(s) => names.push(s),
+        ConstraintValue::List(items) => {
+            for item in items {
+                resource_names(item, names)?;
+            }
+        }
+        other => {
+            return Err(VerificationError::TypeMismatch {
+                field: "resource".to_string(),
+                expected: "string".to_string(),
+                actual: other.type_name().to_string(),
+            })
+        }
+    }
+    Ok(())
+}
+
+fn has_parent_segment(path: &str) -> bool {
+    path.split(['/', '\\']).any(|segment| segment == "..")
+}
+
+/// `path` without `.` segments and repeated or trailing slashes.
+fn tidy_path(path: &str) -> String {
+    let body = path
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect::<Vec<_>>()
+        .join("/");
+    if path.starts_with('/') {
+        format!("/{body}")
+    } else {
+        body
+    }
+}
+
+/// Whether a forbidden pattern covers `resource`: a `*` matches anything,
+/// and a pattern without one covers the path and everything under it.
+fn pattern_covers(pattern: &str, resource: &str) -> bool {
+    if pattern.contains('*') {
+        // Everything but `*` is literal, and `*` crosses line breaks. A
+        // pattern that can't be compiled forbids.
+        let regex_pattern = regex::escape(pattern).replace("\\*", ".*");
+        Regex::new(&format!("(?s)^{regex_pattern}$")).map_or(true, |re| re.is_match(resource))
+    } else {
+        resource == pattern || resource.starts_with(&format!("{pattern}/"))
     }
 }
 
@@ -1223,21 +1319,15 @@ impl FormalVerifier for ConstraintVerifier {
     }
 
     fn check_forbidden(&self, resource: &str, forbidden_patterns: &[String]) -> bool {
-        for pattern in forbidden_patterns {
-            // Support glob-style patterns
-            if pattern.contains('*') {
-                // Convert glob to regex
-                let regex_pattern = pattern.replace('.', "\\.").replace('*', ".*");
-                if let Ok(re) = Regex::new(&format!("^{}$", regex_pattern)) {
-                    if re.is_match(resource) {
-                        return true;
-                    }
-                }
-            } else if resource == pattern || resource.starts_with(&format!("{}/", pattern)) {
-                return true;
-            }
+        if !forbidden_patterns.is_empty() && has_parent_segment(resource) {
+            return true;
         }
-        false
+        // As written, and again without the spellings that name the same
+        // path: `//etc/./shadow` is `/etc/shadow`.
+        let tidy = tidy_path(resource);
+        forbidden_patterns.iter().any(|pattern| {
+            pattern_covers(pattern, resource) || pattern_covers(&tidy_path(pattern), &tidy)
+        })
     }
 
     fn validate_constraint(&self, constraint: &Constraint) -> Result<(), VerificationError> {
@@ -1477,6 +1567,63 @@ mod tests {
         context.insert("resource".to_string(), "secrets/api_key".into());
         let result = verifier.verify(&constraint, &context).unwrap();
         assert!(result.is_violated());
+    }
+
+    #[test]
+    fn a_forbidden_path_cannot_be_walked_around() {
+        let verifier = create_verifier();
+        let constraint = Constraint::new(
+            "no_etc",
+            ConstraintKind::Forbidden {
+                resources: vec!["/etc/*".to_string(), "/srv/key(1)*".to_string()],
+            },
+        );
+        let check = |value: ConstraintValue| {
+            let context = HashMap::from([("resource".to_string(), value)]);
+            verifier.verify(&constraint, &context)
+        };
+
+        for path in [
+            "//etc/shadow",
+            "/./etc/shadow",
+            "/etc/a\nb",
+            "/srv/key(1)/x",
+        ] {
+            assert!(check(path.into()).unwrap().is_violated(), "{path:?}");
+        }
+        let list = ConstraintValue::from(vec!["/tmp/a", "/etc/shadow"]);
+        assert!(check(list).unwrap().is_violated());
+
+        // An error, so that `NOT` can't turn it into a pass.
+        assert!(check("/tmp/../etc/shadow".into()).is_err());
+        assert!(check(ConstraintValue::Integer(7)).is_err());
+
+        let safe = ConstraintValue::from(vec!["/tmp/a", "/home/b..c"]);
+        assert!(check(safe).unwrap().is_satisfied());
+    }
+
+    #[test]
+    fn a_value_of_another_kind_does_not_pass_a_negative_limit() {
+        let verifier = create_verifier();
+        let not_rm = Constraint::new(
+            "no_rm",
+            ConstraintKind::NotIn {
+                field: "command".to_string(),
+                values: vec!["rm".into()],
+            },
+        );
+        let not_zero = Constraint::new(
+            "not_zero",
+            ConstraintKind::NotEquals {
+                field: "command".to_string(),
+                value: ConstraintValue::Integer(0),
+            },
+        );
+        let context = |value: ConstraintValue| HashMap::from([("command".to_string(), value)]);
+
+        let listed = context(ConstraintValue::from(vec!["rm"]));
+        assert!(verifier.verify(&not_rm, &listed).is_err());
+        assert!(verifier.verify(&not_zero, &context("0".into())).is_err());
     }
 
     #[test]

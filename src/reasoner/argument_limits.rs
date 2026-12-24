@@ -544,6 +544,24 @@ tools:
     }
 
     #[test]
+    fn a_list_or_a_parent_segment_does_not_get_past_a_limit() {
+        let g = guard(LIMITS);
+        for resource in [
+            json!(["/tmp/a", "/etc/shadow"]),
+            json!("/tmp/../etc/shadow"),
+            json!("//etc/shadow"),
+        ] {
+            let args = json!({ "command": "ls", "resource": resource });
+            assert!(
+                denied(g.decide("shell_run", &args)).contains("no_secrets"),
+                "{args}"
+            );
+        }
+        let listed = json!({ "command": ["rm"], "resource": "/tmp" });
+        assert!(denied(g.decide("shell_run", &listed)).contains("no_rm"));
+    }
+
+    #[test]
     fn a_tool_without_limits_is_left_to_the_other_guards() {
         let only_pay = r"
 tools:

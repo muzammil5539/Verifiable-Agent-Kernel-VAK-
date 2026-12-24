@@ -61,6 +61,10 @@ policy:
   holds an object or the wrong type, or when two keys spell the same field
   (`{"a.b": 1, "a": {"b": 2}}`). The verifier counts `FORBIDDEN` as met when there
   is no `resource` field; the guard requires it.
+  `resource` may be a string or a list of strings, and every one is checked; a
+  path with a `..` segment is refused. A value of a different kind from the
+  literals of `EQUALS`, `IN` and their negations is the wrong type, so `["rm"]`
+  or `"0"` can't slip past `NOT_IN [rm]` or `NOT_EQUALS 0`.
 - **Abstain** for a tool the file doesn't list.
 
 ### Limits that check nothing don't load
