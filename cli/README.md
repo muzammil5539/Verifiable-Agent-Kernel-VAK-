@@ -35,7 +35,7 @@ The refused call is in the log too: every decision is recorded before anything r
 | `vak pubkey FILE` | Prints the public key of a secret key file |
 | `vak check TOOL [ARGS]` | The rules' decision for a call, without running it or recording it. Guards run only on `run` |
 | `vak run TOOL [ARGS]` | Runs one call through `Kernel::execute` and prints the response with its receipt |
-| `vak audit verify --log LOG` | Verifies every entry of a JSONL or SQLite log and prints its size and Merkle root |
+| `vak audit verify --log LOG` | Verifies every entry of a JSONL or SQLite log and prints its size and Merkle root. With `--head FILE --public-key HEX` (unreleased), also fails if entries a saved head covers were removed, including from the end |
 | `vak audit head --log LOG --key KEY` | Signs the log's current tree head, to publish it |
 | `vak receipt verify FILE --log LOG --public-key HEX` | Checks that the receipt's head is signed by that key and both its entries are in the log under that head |
 | `vak mcp` | Serves the kernel's MCP server over stdio |

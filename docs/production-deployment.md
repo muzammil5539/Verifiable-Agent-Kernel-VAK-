@@ -83,7 +83,13 @@ vak audit head --log /var/lib/vak/audit.jsonl --key audit.key       # a signed h
 vak receipt verify receipt.json --log /var/lib/vak/audit.jsonl --public-key "$(cat audit.pub)"
 ```
 
-`vak audit verify` exits 5 if any entry was changed, removed or reordered. Publishing signed heads somewhere others can see them lets anyone check later that the log only grew.
+`vak audit verify` exits 5 if an entry was changed or reordered, or one in the middle was removed. Entries cut off the end leave the rest intact, so save signed heads somewhere the machine writing the log can't change them, and check the log against one (on `main`, unreleased):
+
+```bash
+vak audit verify --log /var/lib/vak/audit.jsonl --head head.json --public-key "$(cat audit.pub)"
+```
+
+It exits 5 if the log no longer holds every entry that head covers. Anyone you give heads to can check later that the log only grew.
 
 ## Backup and recovery
 

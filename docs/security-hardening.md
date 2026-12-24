@@ -104,6 +104,11 @@ can't rewrite:
 vak audit head --log /var/lib/vak/audit.jsonl --key /etc/vak/audit.key
 ```
 
+Cutting entries off the end of a log leaves the rest verifiable. To catch
+that, pass a saved head back (on `main`, unreleased):
+`vak audit verify --log LOG --head head.json --public-key HEX` fails unless
+every entry the head covers is still there.
+
 **Verify.** `vak audit verify` checks the whole log, and
 `vak receipt verify` checks one call's receipt against a public key you
 trust. Both exit non-zero on any mismatch, so they can run in monitoring.
