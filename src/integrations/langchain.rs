@@ -1394,8 +1394,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_no_rule_allows_is_blocked() {
-        let mut config = LangChainConfig::default();
-        config.intercept_llm = true;
+        let config = LangChainConfig {
+            intercept_llm: true,
+            ..LangChainConfig::default()
+        };
         let adapter = LangChainAdapter::new(config).with_hook(Arc::new(Monitor));
 
         let call = ToolCall::new("shell", "run");
