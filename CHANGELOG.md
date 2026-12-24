@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking:** a YAML policy file that VAK would only partly read no longer loads, so the kernel denies every call until it is fixed. That covers an unknown key (a misspelt `conditions` used to make a permit unconditional), an `effect` other than `permit` or `forbid` (`deny` and `Forbid` were silently ignored), and a condition with `&&`, `||`, a second operator or an operand that can't be read. Comparing values of different types with `==` or `!=` is now unevaluable: a forbid fires and a permit doesn't grant. A rule added in code with an unknown effect forbids.
+- Wildcards inside quotes now match: `Tool::"calc*"` and the shipped forbids for `.env`, SSH and AWS files were compared literally and never fired. A `*` matches anywhere in a rule pattern, so a `permit` rule written that way now grants what it says. No permit rule grants a file path containing a `..` segment.
+
 ### Added
 
 - Memory limits set by policy. A YAML `permit` rule takes `memory_limit_bytes`, and a Cedar `permit` policy takes `@memory_limit_bytes("…")`. The allow carries the smallest limit among the rules that permit the call (`PolicyDecision::memory_limit_bytes`), it is recorded in the audit log, and a WASM skill runs under the smallest of it and every other limit. A built-in or handler that a policy gives a limit is refused and recorded as `kernel.memory_limit`. A limit on a `forbid` rule or policy fails to load. `PolicyDecision::allow`, `with_constraints` and `with_memory_limit` build decisions.

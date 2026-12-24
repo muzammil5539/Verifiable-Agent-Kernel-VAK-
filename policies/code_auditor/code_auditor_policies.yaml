@@ -1,3 +1,5 @@
+# Legacy format: this file is for `vak::policy::PolicyEngine`. The kernel's
+# `policy.policy_paths` doesn't load it (docs/policies.md).
 # =============================================================================
 # VAK Code Auditor - ABAC Policy Configuration
 # =============================================================================

@@ -129,9 +129,12 @@ Each rule has:
 So a `forbid` beats any `permit`, and the order of rules in a file doesn't
 matter.
 
-When a condition can't be evaluated (an unknown attribute, a malformed
-expression, or a comparison between mismatched types), the kernel fails
-closed: a `forbid` rule treats it as holding and denies, and a `permit` rule
+A file with a key VAK doesn't know, an `effect` other than `permit` or
+`forbid`, or a condition it can't read doesn't load, and the kernel then
+denies every call.
+
+When a condition can't be evaluated (an attribute the call doesn't have, or a
+comparison between mismatched types), the kernel fails closed: a `forbid` rule treats it as holding and denies, and a `permit` rule
 treats it as not holding and doesn't grant.
 
 ### Memory limits
@@ -173,9 +176,11 @@ allow, and a rule's smaller limit still holds.
 | Action | `Action::"Tool::execute"` |
 | Resource | `Tool::"<tool name>"` |
 
-Patterns match those strings. `*` matches anything, `prefix*` matches a
-prefix, `*suffix` a suffix, and anything else must match exactly. Note the
-quotes: to match every tool starting with `read_`, write `Tool::"read_*`.
+Patterns match those strings. A `*` stands for any run of characters,
+wherever it is, and everything else must match exactly: `Tool::"read_*"`
+matches every tool starting with `read_`, and `File::"*.ssh/*"` any path
+under an `.ssh` directory. No `permit` rule grants a file path that contains
+a `..` segment.
 
 ### Conditions
 
@@ -192,6 +197,12 @@ A condition is `<left> <op> <right>`, where `<op>` is one of `==`, `!=`, `<`,
 
 A bare word that is none of these is an error, not a string, so a misspelled
 attribute can't quietly match.
+
+A condition holds one comparison. `&&` and `||` are refused: list each
+comparison under `conditions`, where all must hold, and write a second rule
+for "or". The two sides of a comparison have to be the same type, except
+that `null` compares with anything. A list, such as `context.args_sources`,
+can't be compared with a literal.
 
 **Agent attributes** (`principal.*`):
 
