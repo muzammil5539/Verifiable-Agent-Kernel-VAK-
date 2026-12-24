@@ -84,8 +84,8 @@ pub use self::custom_handlers::{
 };
 #[cfg(feature = "reasoner")]
 pub use self::neurosymbolic_pipeline::{
-    AgentPlan, ExecutionResult, NeuroSymbolicPipeline, PipelineConfig, PipelineError,
-    ProposedAction,
+    ActionExecutor, AgentPlan, ExecutionResult, NeuroSymbolicPipeline, PipelineConfig,
+    PipelineError, ProposedAction,
 };
 pub use self::rate_limiter::{LimitResult, RateLimitConfig, RateLimiter, ResourceKey};
 

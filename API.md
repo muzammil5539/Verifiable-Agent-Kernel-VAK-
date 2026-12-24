@@ -696,20 +696,24 @@ if let Some(handler) = registry.get("my_tool") {
 
 ### Neuro-Symbolic Pipeline
 
-**Module:** `vak::kernel::neurosymbolic_pipeline`
+**Module:** `vak::kernel::neurosymbolic_pipeline` (feature `reasoner`)
 
-Orchestrates PRM scoring and formal verification for agent plans.
+Checks an agent's plan (Datalog rules, a policy checker, a PRM score), then runs each
+action through your `ActionExecutor`. It runs nothing by itself: with no executor,
+`execute` returns `PipelineError::ExecutionFailed`.
 
 ```rust
-use vak::kernel::{NeuroSymbolicPipeline, PipelineConfig, AgentPlan, ProposedAction};
+use std::sync::Arc;
+use vak::kernel::{AgentPlan, NeuroSymbolicPipeline, PipelineConfig};
 
-let pipeline = NeuroSymbolicPipeline::new(PipelineConfig::default());
+// `MyExecutor` implements `vak::kernel::ActionExecutor`.
+let pipeline = NeuroSymbolicPipeline::new(PipelineConfig::default())
+    .await?
+    .with_executor(Arc::new(MyExecutor));
 
-let plan = AgentPlan {
-    actions: vec![ProposedAction { /* ... */ }],
-};
-
-let result: ExecutionResult = pipeline.evaluate(plan).await?;
+let result = pipeline
+    .execute(AgentPlan::new("agent-1", "read_file", "/data/config.json"))
+    .await?;
 ```
 
 ---

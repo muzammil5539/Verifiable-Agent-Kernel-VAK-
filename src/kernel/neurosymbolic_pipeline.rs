@@ -26,14 +26,33 @@
 //!
 //! # Example
 //!
+//! The pipeline runs nothing by itself: give it an [`ActionExecutor`], or
+//! [`NeuroSymbolicPipeline::execute`] fails after the checks.
+//!
 //! ```rust,no_run
+//! use std::sync::Arc;
 //! use vak::kernel::neurosymbolic_pipeline::{
-//!     NeuroSymbolicPipeline, PipelineConfig, AgentPlan, PipelineResult
+//!     ActionExecutor, AgentPlan, NeuroSymbolicPipeline, PipelineConfig, ProposedAction,
 //! };
 //!
+//! struct Files;
+//!
+//! #[async_trait::async_trait]
+//! impl ActionExecutor for Files {
+//!     async fn execute(
+//!         &self,
+//!         _agent_id: &str,
+//!         action: &ProposedAction,
+//!     ) -> Result<serde_json::Value, String> {
+//!         let text = std::fs::read_to_string(&action.target).map_err(|e| e.to_string())?;
+//!         Ok(serde_json::json!({ "text": text }))
+//!     }
+//! }
+//!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//! let config = PipelineConfig::default();
-//! let pipeline = NeuroSymbolicPipeline::new(config).await?;
+//! let pipeline = NeuroSymbolicPipeline::new(PipelineConfig::default())
+//!     .await?
+//!     .with_executor(Arc::new(Files));
 //!
 //! // Execute a plan through the pipeline
 //! let plan = AgentPlan::new("agent-1", "read_file", "/data/config.json");
@@ -623,7 +642,10 @@ pub trait PolicyChecker: Send + Sync {
     fn check(&self, agent_id: &str, action: &ProposedAction) -> PolicyCheckResult;
 }
 
-/// Default policy checker
+/// Default policy checker.
+///
+/// An action is permitted by its first word (`read_file` needs `read`), and a
+/// target with a `..` segment is refused.
 pub struct DefaultPolicyChecker {
     /// Allowed actions per agent role
     role_permissions: HashMap<String, Vec<String>>,
@@ -659,9 +681,11 @@ impl PolicyChecker for DefaultPolicyChecker {
     fn check(&self, agent_id: &str, action: &ProposedAction) -> PolicyCheckResult {
         let start = Instant::now();
 
-        // Check denied resources first
+        // Check denied resources first. A `..` segment could reach one of them
+        // under another name.
+        let climbs = action.target.split(['/', '\\']).any(|part| part == "..");
         for denied in &self.denied_resources {
-            if action.target.starts_with(denied) {
+            if climbs || action.target.starts_with(denied) {
                 return PolicyCheckResult {
                     allowed: false,
                     policy_id: "deny_critical_resources".to_string(),
@@ -682,12 +706,14 @@ impl PolicyChecker for DefaultPolicyChecker {
             .role_permissions
             .get("default")
             .map_or(&[][..], Vec::as_slice);
-        let action_allowed = allowed_actions.iter().any(|a| {
-            action
-                .action_type
-                .to_lowercase()
-                .contains(&a.to_lowercase())
-        });
+        // The first word, not a substring: "read" must not permit
+        // "delete_spreadsheet".
+        let action_type = action.action_type.to_lowercase();
+        let verb = action_type
+            .split(|c: char| !c.is_alphanumeric())
+            .next()
+            .unwrap_or_default();
+        let action_allowed = allowed_actions.iter().any(|a| a.eq_ignore_ascii_case(verb));
 
         PolicyCheckResult {
             allowed: action_allowed,
@@ -794,6 +820,19 @@ impl PrmScorer for DefaultPrmScorer {
     }
 }
 
+// Action Execution
+
+/// Runs one action that passed every check.
+#[async_trait::async_trait]
+pub trait ActionExecutor: Send + Sync {
+    /// Run the action and return its output, or an error if it didn't happen.
+    async fn execute(
+        &self,
+        agent_id: &str,
+        action: &ProposedAction,
+    ) -> Result<serde_json::Value, String>;
+}
+
 // Main Pipeline Implementation
 
 /// The main Neuro-Symbolic Pipeline
@@ -802,6 +841,8 @@ pub struct NeuroSymbolicPipeline {
     datalog_validator: Arc<dyn DatalogValidator>,
     policy_checker: Arc<dyn PolicyChecker>,
     prm_scorer: Arc<dyn PrmScorer>,
+    /// Runs the actions; without one, nothing is executed
+    executor: Option<Arc<dyn ActionExecutor>>,
     /// Current stage
     current_stage: Arc<RwLock<PipelineStage>>,
     /// Execution history
@@ -824,6 +865,7 @@ impl NeuroSymbolicPipeline {
             datalog_validator: Arc::new(DefaultDatalogValidator::default()),
             policy_checker: Arc::new(DefaultPolicyChecker::default()),
             prm_scorer: Arc::new(DefaultPrmScorer::default()),
+            executor: None,
             current_stage: Arc::new(RwLock::new(PipelineStage::Idle)),
             execution_history: Arc::new(RwLock::new(Vec::new())),
         })
@@ -841,12 +883,28 @@ impl NeuroSymbolicPipeline {
             datalog_validator,
             policy_checker,
             prm_scorer,
+            executor: None,
             current_stage: Arc::new(RwLock::new(PipelineStage::Idle)),
             execution_history: Arc::new(RwLock::new(Vec::new())),
         }
     }
 
-    /// Execute a plan through the pipeline
+    /// Set what runs the actions that pass the checks.
+    #[must_use]
+    pub fn with_executor(mut self, executor: Arc<dyn ActionExecutor>) -> Self {
+        self.executor = Some(executor);
+        self
+    }
+
+    /// Execute a plan through the pipeline.
+    ///
+    /// Actions run in order once the whole plan has passed the checks. The first
+    /// failure stops the plan; actions before it have already run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a check refuses the plan, if no [`ActionExecutor`]
+    /// is set, or if an action fails.
     #[instrument(skip(self, plan), fields(plan_id = %plan.id, agent_id = %plan.agent_id))]
     pub async fn execute(&self, plan: AgentPlan) -> PipelineResult<ExecutionResult> {
         let start = Instant::now();
@@ -990,15 +1048,38 @@ impl NeuroSymbolicPipeline {
             None
         };
 
-        // Stage 4: Execute (placeholder - actual execution would happen here)
+        // Stage 4: Execute
         self.set_stage(PipelineStage::Executing);
         let exec_start = Instant::now();
 
-        // Simulate execution
+        let Some(executor) = &self.executor else {
+            self.set_stage(PipelineStage::Failed);
+            return Err(PipelineError::ExecutionFailed(
+                "no action executor is set, so nothing was run".to_string(),
+            ));
+        };
+
+        let mut results = Vec::with_capacity(plan.actions.len());
+        for action in &plan.actions {
+            match executor.execute(&plan.agent_id, action).await {
+                Ok(value) => results.push(value),
+                Err(e) => {
+                    self.set_stage(PipelineStage::Failed);
+                    return Err(PipelineError::ExecutionFailed(format!(
+                        "action '{}' on '{}' failed after {} earlier action(s) ran: {e}",
+                        action.action_type,
+                        action.target,
+                        results.len()
+                    )));
+                }
+            }
+        }
+
         let output = serde_json::json!({
             "status": "completed",
-            "actions_executed": plan.actions.len(),
+            "actions_executed": results.len(),
             "plan_hash": plan_hash,
+            "results": results,
         });
 
         stage_timings.insert(
@@ -1106,6 +1187,73 @@ fn current_timestamp_millis() -> u64 {
 mod tests {
     use super::*;
 
+    /// Echoes each action, or fails every one.
+    struct Echo {
+        fails: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl ActionExecutor for Echo {
+        async fn execute(
+            &self,
+            _agent_id: &str,
+            action: &ProposedAction,
+        ) -> Result<serde_json::Value, String> {
+            if self.fails {
+                return Err("disk on fire".to_string());
+            }
+            Ok(serde_json::json!(action.target))
+        }
+    }
+
+    #[tokio::test]
+    async fn without_an_executor_nothing_is_reported_as_done() {
+        let pipeline = NeuroSymbolicPipeline::new(PipelineConfig::permissive())
+            .await
+            .unwrap();
+
+        let result = pipeline
+            .execute(AgentPlan::new("agent-1", "read", "/data/file.txt"))
+            .await;
+
+        assert!(matches!(result, Err(PipelineError::ExecutionFailed(_))));
+        assert!(pipeline.history().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_action_fails_the_plan() {
+        let pipeline = NeuroSymbolicPipeline::new(PipelineConfig::permissive())
+            .await
+            .unwrap()
+            .with_executor(Arc::new(Echo { fails: true }));
+
+        let result = pipeline
+            .execute(AgentPlan::new("agent-1", "read", "/data/file.txt"))
+            .await;
+
+        assert!(matches!(result, Err(PipelineError::ExecutionFailed(_))));
+        assert_eq!(pipeline.current_stage(), PipelineStage::Failed);
+        assert!(pipeline.history().is_empty());
+    }
+
+    #[test]
+    fn a_permitted_word_inside_another_does_not_permit() {
+        let checker = DefaultPolicyChecker::default();
+        for (action, target) in [
+            ("delete_spreadsheet", "/data/a"),
+            ("blacklist_user", "/data/a"),
+            ("read", "/data/../etc/shadow"),
+        ] {
+            let proposed = ProposedAction::new(action, target, "");
+            assert!(
+                !checker.check("agent-1", &proposed).allowed,
+                "{action} {target}"
+            );
+        }
+        let proposed = ProposedAction::new("read_file", "/data/a", "");
+        assert!(checker.check("agent-1", &proposed).allowed);
+    }
+
     #[tokio::test]
     async fn test_pipeline_creation() {
         let config = PipelineConfig::default();
@@ -1116,7 +1264,10 @@ mod tests {
     #[tokio::test]
     async fn test_simple_plan_execution() {
         let config = PipelineConfig::permissive();
-        let pipeline = NeuroSymbolicPipeline::new(config).await.unwrap();
+        let pipeline = NeuroSymbolicPipeline::new(config)
+            .await
+            .unwrap()
+            .with_executor(Arc::new(Echo { fails: false }));
 
         let plan = AgentPlan::new("agent-1", "read", "/data/file.txt");
         let result = pipeline.execute(plan).await.unwrap();
