@@ -415,6 +415,7 @@ class VakKernel:
             action: The action/method to invoke on the tool.
             parameters: Input parameters for the tool.
             timeout_ms: Time limit; applies when tighter than the kernel's.
+                A Python function can't be interrupted, so it has none.
             memory_limit_bytes: Memory limit; a WASM skill runs under it
                 when it is tighter than the kernel's. A built-in tool or a
                 Python function can't be held to one, so a tighter limit on
@@ -573,7 +574,9 @@ class VakKernel:
         Registering authorizes no one: the kernel's policy still has to
         allow the tool, for example through
         ``SecurityConfig(allowed_tools=[name])``. The function runs in this
-        process, so register only code you trust.
+        process, so register only code you trust. Python code can't be
+        interrupted, so no time limit applies to it: the call returns when
+        ``func`` does, and the log records what it really did.
 
         Raises:
             TypeError: ``func`` isn't callable.
@@ -605,7 +608,8 @@ class VakKernel:
                 \"\"\"Refund an order.\"\"\"
                 ...
 
-        The guarded function returns what ``func`` returns.
+        The guarded function returns what ``func`` returns, however long it
+        takes: VAK can't interrupt Python code, so it applies no time limit.
 
         Raises:
             PolicyViolationError: The kernel's policy refused the call.

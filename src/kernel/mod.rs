@@ -2600,6 +2600,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_handler_that_cannot_be_stopped_is_waited_for() {
+        let slow = FunctionHandler::new("slow", |req: &ToolRequest, _: &AgentId| {
+            let id = req.request_id;
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                Ok(ToolResponse::success(id, serde_json::json!("done"), 0))
+            }) as HandlerFuture
+        })
+        .runs_to_completion();
+        let mut config = config_allowing(&["slow"]);
+        config.max_execution_time = std::time::Duration::from_millis(50);
+        let kernel = Kernel::builder(config)
+            .with_tool(slow)
+            .build()
+            .await
+            .unwrap();
+        let response = kernel
+            .execute(&AgentId::new(), &SessionId::new(), request_for("slow"))
+            .await
+            .unwrap();
+        assert!(response.success, "{:?}", response.error);
+    }
+
+    #[tokio::test]
     async fn test_handler_failure_is_reported_not_hidden() {
         let failing = FunctionHandler::new("flaky", |req: &ToolRequest, _: &AgentId| {
             let id = req.request_id;

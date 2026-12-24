@@ -1067,9 +1067,9 @@ impl PyKernel {
     /// the tool (for example `security.allowed_tools`).
     ///
     /// The function runs in this process, with the GIL, on one of the
-    /// kernel's threads. A call that overruns the kernel's time limit is
-    /// answered as timed out, but Python code can't be interrupted, so the
-    /// function itself runs on until it returns.
+    /// kernel's threads. Python code can't be interrupted, so no time limit
+    /// applies to it: the call is answered when the function returns, and
+    /// the log records what it really did.
     ///
     /// # Errors
     ///
@@ -1104,7 +1104,8 @@ impl PyKernel {
                     Err(e) => Err(HandlerError::ExecutionFailed(e.to_string())),
                 }
             }) as HandlerFuture
-        });
+        })
+        .runs_to_completion();
         let kernel = Arc::clone(&self.kernel);
         self.runtime
             .block_on(kernel.register_tool(handler))

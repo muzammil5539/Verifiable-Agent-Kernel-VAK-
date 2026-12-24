@@ -165,7 +165,11 @@ See [Writing policies](policies.md) for the rule language.
   `AgentNotFoundError`. A tool that ran and failed returns
   `success=False` with `error` set.
 - `timeout_ms` (default 5000) applies when it is tighter than the kernel's
-  `max_execution_time`.
+  `max_execution_time`. On `main` (unreleased), neither applies to a Python
+  function registered with `register_tool` or `guard`: Python code can't be
+  interrupted, so the call returns when the function does, and the log
+  records what it did. In 0.4.0 such a call is reported as timed out while
+  the function keeps running.
 - In 0.4.0, `memory_limit_bytes` can't be below the kernel's
   `resources.max_memory_mb`; such a call is refused and nothing runs. On
   `main` (unreleased), a WASM skill runs under the smallest of

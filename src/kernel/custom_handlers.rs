@@ -113,6 +113,15 @@ pub trait ToolHandler: Send + Sync {
     fn required_capabilities(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// Whether dropping the future from [`execute`](Self::execute) stops the
+    /// work. A time limit is enforced by dropping it, so a handler that
+    /// answers `false`, such as one running code on a thread that can't be
+    /// interrupted, has no time limit: the call is answered with what really
+    /// happened, however long that takes.
+    fn stops_when_dropped(&self) -> bool {
+        true
+    }
 }
 
 /// Metadata about a registered handler
@@ -286,6 +295,12 @@ impl CustomHandlerRegistry {
         let limit = tool_call.time_limit(std::time::Duration::from_millis(self.default_timeout_ms));
         let limit_ms = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
 
+        // Reporting a timeout for work that goes on would record a failure
+        // for something that may still happen.
+        if !handler.stops_when_dropped() {
+            return handler.execute(&call_clone, &agent_clone).await;
+        }
+
         let result = tokio::time::timeout(limit, async move {
             handler.execute(&call_clone, &agent_clone).await
         })
@@ -342,6 +357,7 @@ where
     name: String,
     description: String,
     func: F,
+    stops_when_dropped: bool,
 }
 
 impl<F> FunctionHandler<F>
@@ -354,7 +370,15 @@ where
             name: name.into(),
             description: String::new(),
             func,
+            stops_when_dropped: true,
         }
+    }
+
+    /// Say that the function's work goes on if its future is dropped, so no
+    /// time limit applies ([`ToolHandler::stops_when_dropped`]).
+    pub fn runs_to_completion(mut self) -> Self {
+        self.stops_when_dropped = false;
+        self
     }
 
     /// Set the description
@@ -378,6 +402,10 @@ where
 
     fn description(&self) -> &str {
         &self.description
+    }
+
+    fn stops_when_dropped(&self) -> bool {
+        self.stops_when_dropped
     }
 }
 

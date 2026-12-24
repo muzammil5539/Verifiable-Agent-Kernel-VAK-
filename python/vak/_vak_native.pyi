@@ -299,7 +299,8 @@ class Kernel:
         WASM skills take. The kernel's policy decides, its audit log records
         the decision before the tool runs and the outcome after, and the
         call stops at ``timeout_ms`` or the kernel's own limit, whichever is
-        sooner. A WASM skill runs under ``memory_limit`` when it is tighter
+        sooner (a registered Python function can't be stopped, so it has
+        neither). A WASM skill runs under ``memory_limit`` when it is tighter
         than the kernel's limit. With ``policy.labels.enabled``, ``label``
         declares the label of data the kernel never returned (any of
         ``integrity``, ``readers`` and ``sources``). With ``hold``, the

@@ -7,6 +7,7 @@ never reported as a success. Skipped unless the native module is built
 """
 
 import os
+import time
 
 import pytest
 
@@ -55,3 +56,23 @@ def test_a_tighter_memory_limit_on_a_built_in_is_refused(native):
     # Built-ins run in this process, where a per-call limit can't hold.
     with pytest.raises(RuntimeError, match="nothing ran"):
         native.execute_tool("echo", "agent-1", "say", {}, 5000, 1024 * 1024)
+
+
+def test_a_python_function_is_not_reported_failed_while_it_runs():
+    # It can't be interrupted, so the kernel waits and records what happened.
+    kernel = _vak_native.Kernel.from_settings(
+        {"timeout_ms": 50, "allowed_tools": ["slow"]}
+    )
+    kernel.register_agent("agent-1", "Agent One", {})
+    finished = []
+
+    def slow():
+        time.sleep(0.3)
+        finished.append(True)
+        return "done"
+
+    kernel.register_tool("slow", slow)
+    result = kernel.execute_tool("slow", "agent-1", "slow", {}, 50, 128 * 1024 * 1024)
+    assert result["success"] is True, result["error"]
+    assert result["result"] == "done"
+    assert finished == [True]
