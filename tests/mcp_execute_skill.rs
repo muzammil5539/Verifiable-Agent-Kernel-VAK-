@@ -389,3 +389,19 @@ async fn with_labels_off_nothing_is_held() {
     let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert!(answer.get("label").is_none());
 }
+
+#[tokio::test]
+async fn a_huge_skill_id_is_refused_before_it_is_expanded() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kernel, server) = server(dir.path()).await;
+
+    // 4,000 bytes. Its path facts alone once took gigabytes.
+    let (text, is_error) = execute_skill(
+        &server,
+        serde_json::json!({"skill_id": "/a".repeat(2_000), "input": {}}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("path components"), "{text}");
+    assert!(kernel.get_audit_log().await.is_empty());
+}

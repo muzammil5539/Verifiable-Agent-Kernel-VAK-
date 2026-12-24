@@ -654,6 +654,67 @@ const NETWORK: &str = "network";
 /// one then makes rule 10 refuse its outbound calls (`docs/adr/0023`).
 pub const READ_SENSITIVE: &str = "read_sensitive";
 
+/// A check refused because its input is over the size limits below, before
+/// any rule reads it.
+pub const RULE_INPUT_LIMIT: &str = "RULE_000_INPUT_LIMIT";
+
+/// The longest target a check reads, in bytes.
+pub const MAX_TARGET_BYTES: usize = 4_096;
+
+/// The most `/`-separated components a target may have. The facts derived
+/// for a path grow with the square of its depth.
+pub const MAX_PATH_COMPONENTS: usize = 128;
+
+/// The most steps a plan may have. Rule 10 joins the steps with each other.
+pub const MAX_PLAN_STEPS: usize = 256;
+
+/// The most bytes a plan's targets may have together.
+pub const MAX_PLAN_TARGET_BYTES: usize = 262_144;
+
+/// Why each step of `plan` is too large to check, or `None` if it isn't. A
+/// plan that is too large as a whole refuses every step.
+fn input_refusals(plan: &[(&str, &str)]) -> Vec<Option<String>> {
+    let total = plan
+        .iter()
+        .fold(0usize, |sum, (_, target)| sum.saturating_add(target.len()));
+    let whole = if plan.len() > MAX_PLAN_STEPS {
+        Some(format!(
+            "The plan has {} steps; the limit is {MAX_PLAN_STEPS}",
+            plan.len()
+        ))
+    } else if total > MAX_PLAN_TARGET_BYTES {
+        Some(format!(
+            "The plan's targets are {total} bytes; the limit is {MAX_PLAN_TARGET_BYTES}"
+        ))
+    } else {
+        None
+    };
+    plan.iter()
+        .map(|(_, target)| {
+            whole.clone().or_else(|| {
+                if target.len() > MAX_TARGET_BYTES {
+                    return Some(format!(
+                        "The target is {} bytes; the limit is {MAX_TARGET_BYTES}",
+                        target.len()
+                    ));
+                }
+                let depth = target.split('/').filter(|p| !p.is_empty()).count();
+                (depth > MAX_PATH_COMPONENTS).then(|| {
+                    format!(
+                        "The target has {depth} path components; the limit is \
+                         {MAX_PATH_COMPONENTS}"
+                    )
+                })
+            })
+        })
+        .collect()
+}
+
+/// Every directory a canonical path is in, itself included.
+fn ancestors(path: &str) -> Vec<String> {
+    std::iter::successors(Some(path.to_string()), |p| parent_dir(p)).collect()
+}
+
 /// Risk above this many basis points makes an external API call a
 /// violation (rule 8).
 const EXTERNAL_API_RISK_BP: i64 = 5_000;
@@ -758,7 +819,7 @@ fn threshold_bp(threshold: f64) -> i64 {
 /// fixpoint (semi-naive, with stratified negation and aggregation).
 mod program {
     use super::{
-        canonical_command, canonical_endpoint, canonical_path, endpoint_within, is_url, parent_dir,
+        ancestors, canonical_command, canonical_endpoint, canonical_path, endpoint_within, is_url,
         permit_applies, relative_suffixes, runs_restricted, EXTERNAL_API_RISK_BP, NETWORK,
         READ_SENSITIVE, RULE_001_CRITICAL_DELETE, RULE_002_CRITICAL_MODIFY,
         RULE_003_SENSITIVE_ACCESS, RULE_004_EXTERNAL_NETWORK, RULE_005_RESTRICTED_TOOL,
@@ -790,18 +851,12 @@ mod program {
 
         // Paths: each target's canonical form, and every directory it is in.
         relation canon(String, String); // target, canonical path
-        relation node(String);
-        relation parent(String, String);
         relation within(String, String); // path, itself or a directory above it
         relation suffix(String, String); // path, a relative suffix of it
         relation sensitive(String, String); // path, the pattern it matches
 
         canon(t.clone(), canonical_path(t)) <-- proposed(_, t, _);
-        node(c.clone()) <-- canon(_, c);
-        parent(c.clone(), p) <-- node(c), if let Some(p) = parent_dir(c);
-        node(p.clone()) <-- parent(_, p);
-        within(c.clone(), c.clone()) <-- node(c);
-        within(c.clone(), a.clone()) <-- parent(c, p), within(p, a);
+        within(c.clone(), a) <-- canon(_, c), for a in ancestors(c);
         suffix(c.clone(), s) <-- canon(_, c), for s in relative_suffixes(c);
         sensitive(c.clone(), c.clone()) <-- canon(_, c), sensitive_file(c), if c.starts_with('/');
         sensitive(c.clone(), p.clone()) <-- suffix(c, p), sensitive_file(p);
@@ -1073,8 +1128,14 @@ impl SafetyEngine {
         agent_id: &str,
         earlier: &BTreeSet<String>,
     ) -> Evaluation {
+        // Size is checked before anything is expanded into facts, and a step
+        // over a limit never reaches the program.
+        let refusals = input_refusals(plan);
         let mut program = program::SafetyProgram::default();
-        for (i, (action, target)) in plan.iter().enumerate() {
+        for (i, ((action, target), refusal)) in plan.iter().zip(&refusals).enumerate() {
+            if refusal.is_some() {
+                continue;
+            }
             program.step.push((
                 i,
                 (*action).to_string(),
@@ -1217,6 +1278,11 @@ impl SafetyEngine {
                 .with_fact(fact);
             if let Some(at) = violations.get_mut(step) {
                 at.push(violation);
+            }
+        }
+        for (((action, target), refusal), at) in plan.iter().zip(refusals).zip(&mut violations) {
+            if let Some(why) = refusal {
+                at.push(Violation::new(RULE_INPUT_LIMIT, why, *action, *target).with_severity(1.0));
             }
         }
         Evaluation {
@@ -1868,9 +1934,35 @@ mod tests {
     }
 
     #[test]
+    fn oversized_input_is_refused_before_it_is_expanded() {
+        let mut engine = SafetyEngine::new();
+        // Deep enough that expanding it would take gigabytes.
+        let deep = "/a".repeat(2_000);
+        let long = "x".repeat(MAX_TARGET_BYTES + 1);
+        for target in [&deep, &long] {
+            assert_eq!(
+                rules_of(&engine.check_action("execute_skill", target)),
+                [RULE_INPUT_LIMIT]
+            );
+            assert!(!engine.permits("execute_skill", target, "a"));
+        }
+
+        let at_the_limit = "/a".repeat(MAX_PATH_COMPONENTS);
+        assert!(engine.check_action("read_file", &at_the_limit).is_safe());
+
+        let plan = vec![("read_file", "/srv/a"); MAX_PLAN_STEPS + 1];
+        assert!(engine.verify_plan(&plan, "a").is_violation());
+        assert!(engine.verify_plan(&plan[1..], "a").is_safe());
+
+        let wide = "x".repeat(MAX_TARGET_BYTES);
+        let plan = vec![("read_file", wide.as_str()); MAX_PLAN_TARGET_BYTES / MAX_TARGET_BYTES + 1];
+        assert!(engine.verify_plan(&plan, "a").is_violation());
+    }
+
+    #[test]
     fn containment_is_recursive_over_any_depth() {
-        // `within` is the transitive closure of `parent`, derived to a
-        // fixpoint; the closures it replaced compared one string prefix.
+        // `within` covers every directory above a path, at any depth; the
+        // closures it replaced compared one string prefix.
         let mut engine = SafetyEngineBuilder::new()
             .skip_defaults()
             .add_fact(Fact::system_path("srv/data"))

@@ -21,8 +21,11 @@ this module.
 - **The knowledge base becomes input relations,** and each check is one run. The
   inputs are the facts, the action checked, and `applies(rule, action)` from a
   table of the nine rules.
-- **Paths.** `within(path, dir)` is recursive: the transitive closure of
-  `parent(path, dir)`, so a system path covers every depth under it.
+- **Paths.** `within(path, dir)` holds for every directory above a path, so a
+  system path covers every depth under it. It is derived from each target's
+  ancestors, not as a closure over all directories, which grew with the cube of
+  the depth. A check also refuses a target over 4,096 bytes or 128 components,
+  and a plan over 256 steps or 256 KiB of targets, before expanding any of it.
   - A sensitive pattern matches an absolute path exactly, or any relative
     component suffix (`.env` in any directory).
   - Both join on paths canonicalised as before.
