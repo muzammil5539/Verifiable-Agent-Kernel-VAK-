@@ -165,6 +165,12 @@ This documentation is built from `main`, so pages that use them say so.
   `SecurityConfig.tool_memory_limits`) caps a skill's memory by tool pattern,
   under any policy.
 - `serde_yaml` replaced with `serde-saphyr`.
+- Each audit entry for a tool call names the call: its request id and a
+  SHA-256 of its arguments, so you can show which call was approved without
+  the log holding the arguments. In Python they are
+  `entry.details["request_id"]` and `entry.details["arguments_sha256"]`.
+- Refusals by argument limits and Datalog rules no longer quote argument
+  values, which the log then kept.
 
 ## Reporting problems
 

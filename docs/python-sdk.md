@@ -301,6 +301,10 @@ kernel.get_audit_root_hash()         # the Merkle root, hex
 kernel.export_audit_receipt()        # {'head': {'size', 'root'}, 'timestamp_ms', 'signature', 'public_key'}
 ```
 
+On `main` (unreleased), each entry for a tool call also has
+`details["request_id"]` and `details["arguments_sha256"]`, the SHA-256 of the
+arguments as JSON with sorted keys and no spaces.
+
 Only calls the kernel mediates are recorded; the SDK can't add entries of its
 own. `evaluate_policy` records nothing. Set `audit.log_path` in a config file
 to keep the log on disk.

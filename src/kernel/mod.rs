@@ -123,8 +123,8 @@ use tracing::{info, instrument, warn};
 
 use self::ifc::Origin;
 use self::types::{
-    AgentId, AuditEntry, AuditOutcome, AuditReceipt, KernelError, PolicyDecision, SessionId,
-    ToolRequest, ToolResponse,
+    AgentId, AuditEntry, AuditOutcome, AuditReceipt, AuditedCall, KernelError, PolicyDecision,
+    SessionId, ToolRequest, ToolResponse,
 };
 
 // Import sandbox and skill registry for WASM execution (Issue #6)
@@ -1162,11 +1162,15 @@ impl Kernel {
         declared: &Label,
         hold: bool,
     ) -> Result<(ToolResponse, Label), KernelError> {
+        // Every entry about this call names it, by the arguments as sent:
+        // handles are replaced by their values further down.
+        let call = AuditedCall::of(&request);
+
         // Stage 1: Admit.
         let principal = match self.admit(agent_id, session_id, &request).await {
             Ok(principal) => principal,
             Err((decision, error)) => {
-                self.record_rejection(agent_id, session_id, &request, decision)
+                self.record_rejection(agent_id, session_id, &request.tool_name, &call, decision)
                     .await;
                 return Err(error);
             }
@@ -1181,7 +1185,7 @@ impl Kernel {
         {
             warn!(agent_id = %agent_id, %reason, "Request over budget");
             let decision = deny(format!("Budget exceeded: {reason}"), "kernel.budget");
-            self.record_rejection(agent_id, session_id, &request, decision)
+            self.record_rejection(agent_id, session_id, &request.tool_name, &call, decision)
                 .await;
             return Err(KernelError::RateLimited {
                 reason,
@@ -1206,7 +1210,7 @@ impl Kernel {
                 // start a new one.
                 drop(guard);
                 let (decision, error) = retired_refusal(agent_id);
-                self.record_rejection(agent_id, session_id, &request, decision)
+                self.record_rejection(agent_id, session_id, &request.tool_name, &call, decision)
                     .await;
                 return Err(error);
             }
@@ -1247,8 +1251,14 @@ impl Kernel {
                     }
                     Err((decision, error)) => {
                         drop(guard);
-                        self.record_rejection(agent_id, session_id, &request, decision)
-                            .await;
+                        self.record_rejection(
+                            agent_id,
+                            session_id,
+                            &request.tool_name,
+                            &call,
+                            decision,
+                        )
+                        .await;
                         return Err(error);
                     }
                 }
@@ -1257,6 +1267,7 @@ impl Kernel {
             }
         };
         let recorded = |entry: AuditEntry, label: &Label| {
+            let entry = entry.with_call(call.clone());
             if tracking {
                 entry.with_label(label.clone())
             } else {
@@ -1637,10 +1648,11 @@ impl Kernel {
         &self,
         agent_id: &AgentId,
         session_id: &SessionId,
-        request: &ToolRequest,
+        tool: &str,
+        call: &AuditedCall,
         decision: PolicyDecision,
     ) {
-        let entry = AuditEntry::new(*agent_id, *session_id, request.tool_name.clone(), decision);
+        let entry = AuditEntry::new(*agent_id, *session_id, tool, decision).with_call(call.clone());
         self.record_refusal(entry).await;
     }
 

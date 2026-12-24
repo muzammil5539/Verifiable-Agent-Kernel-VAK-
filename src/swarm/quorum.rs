@@ -50,6 +50,7 @@ use sha2::{Digest, Sha256};
 use crate::kernel::guard::{
     tool_pattern_matches, validate_tool_pattern, Assurance, Guard, GuardRequest, GuardVerdict,
 };
+pub use crate::kernel::types::canonical_json;
 use crate::kernel::types::{AgentId, ToolRequest};
 
 /// The largest quorum file the kernel reads, in bytes.
@@ -378,47 +379,6 @@ pub fn call_digest(
         hasher.update(part);
     }
     hasher.finalize().into()
-}
-
-/// JSON with object keys sorted and no whitespace, whatever order the value
-/// holds them in.
-#[must_use]
-pub fn canonical_json(value: &serde_json::Value) -> String {
-    let mut out = String::new();
-    write_canonical(value, &mut out);
-    out
-}
-
-fn write_canonical(value: &serde_json::Value, out: &mut String) {
-    match value {
-        serde_json::Value::Object(map) => {
-            out.push('{');
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            for (i, key) in keys.into_iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::Value::String(key.clone()).to_string());
-                out.push(':');
-                if let Some(inner) = map.get(key) {
-                    write_canonical(inner, out);
-                }
-            }
-            out.push('}');
-        }
-        serde_json::Value::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_canonical(item, out);
-            }
-            out.push(']');
-        }
-        other => out.push_str(&other.to_string()),
-    }
 }
 
 /// A voter's signed decision about one call.

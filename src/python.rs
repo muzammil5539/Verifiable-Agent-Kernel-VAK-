@@ -601,6 +601,14 @@ impl PyKernel {
             "previous_hash": entry.previous_hash,
             "outcome": entry.outcome,
         });
+        // Which call it was, on entries for tool calls.
+        if let (Some(call), Some(map)) = (&entry.call, details.as_object_mut()) {
+            map.insert("request_id".to_string(), call.request_id.to_string().into());
+            map.insert(
+                "arguments_sha256".to_string(),
+                call.arguments_sha256.clone().into(),
+            );
+        }
         // What each guard that ran said (docs/adr/0013), on entries for calls
         // that reached the Guard stage.
         if let (Some(guards), Some(map)) = (&entry.guards, details.as_object_mut()) {

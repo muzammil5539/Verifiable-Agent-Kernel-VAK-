@@ -6,6 +6,7 @@ never reported as a success. Skipped unless the native module is built
 (``maturin develop``), except where ``VAK_REQUIRE_NATIVE`` is set.
 """
 
+import hashlib
 import os
 import time
 
@@ -34,6 +35,11 @@ def test_a_tool_runs_through_the_kernel(native):
     # The kernel's receipt: the decision leaf and the outcome leaf.
     assert result["receipt"]["decision_leaf"] == 0
     assert result["receipt"]["outcome_leaf"] == 1
+    # Both entries say which call it was, by a digest of its arguments.
+    sent = b'{"action":"say","params":{"text":"hello"}}'
+    for entry in native.get_audit_logs({}):
+        assert entry["details"]["request_id"] == result["request_id"]
+        assert entry["details"]["arguments_sha256"] == hashlib.sha256(sent).hexdigest()
 
 
 def test_a_tool_the_kernel_refuses_raises(native):
