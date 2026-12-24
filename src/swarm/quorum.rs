@@ -3,7 +3,8 @@
 //! `policy.quorum` names a file that lists voters, each an agent with an
 //! Ed25519 public key, and the tools whose calls need their approval. A call
 //! to a listed tool runs only once enough of the tool's voters have signed an
-//! approval of *that* call: the same kernel, agent, tool and arguments.
+//! approval of *that* call: the same kernel instance, agent, tool and
+//! arguments.
 //!
 //! ```yaml
 //! version: "1.0"
@@ -351,12 +352,13 @@ fn parse_public_key(hex_key: &str) -> Result<VerifyingKey, String> {
 }
 
 /// The digest voters sign for one call: SHA-256 over a domain tag and the
-/// kernel name, the agent's UUID (lowercase, hyphenated), the tool name and
+/// kernel's scope, the agent's UUID (lowercase, hyphenated), the tool name and
 /// the canonical JSON of the arguments (object keys sorted, no spaces), each
 /// prefixed by its length in bytes as a big-endian `u64`.
 ///
-/// The kernel name (`name` in its configuration) is part of it, so a vote
-/// for one kernel's call can't approve the same call on another.
+/// The scope ([`QuorumBook::scope`]) is part of it, so a vote for one
+/// kernel's call can't approve the same call on another, or on the same
+/// kernel after a restart.
 #[must_use]
 pub fn call_digest(
     kernel: &str,
@@ -571,17 +573,22 @@ impl BookState {
 /// The kernel's quorum: the checked file and the votes waiting for calls.
 #[derive(Debug)]
 pub struct QuorumBook {
-    kernel: String,
+    scope: String,
     config: QuorumConfig,
     state: Mutex<BookState>,
 }
 
 impl QuorumBook {
     /// A quorum for the kernel called `kernel`, with no votes yet.
+    ///
+    /// Each book gets its own random [`scope`](Self::scope). The signatures
+    /// already spent are only remembered in memory, so without it an old
+    /// vote would count again after a restart, or on a second copy of the
+    /// kernel.
     #[must_use]
     pub fn new(kernel: impl Into<String>, config: QuorumConfig) -> Self {
         Self {
-            kernel: kernel.into(),
+            scope: format!("{}#{}", kernel.into(), uuid::Uuid::new_v4().simple()),
             config,
             state: Mutex::new(BookState::default()),
         }
@@ -593,10 +600,18 @@ impl QuorumBook {
         &self.config
     }
 
+    /// What this book's digests are bound to: the kernel name, `#`, and 32
+    /// hex digits drawn when the book was made. A voter passes it to
+    /// [`call_digest`] to check that a digest is for the call they were shown.
+    #[must_use]
+    pub fn scope(&self) -> &str {
+        &self.scope
+    }
+
     /// The digest voters sign for `agent` calling `request` on this kernel.
     #[must_use]
     pub fn digest(&self, agent: &AgentId, request: &ToolRequest) -> [u8; 32] {
-        call_digest(&self.kernel, agent, &request.tool_name, &request.parameters)
+        call_digest(&self.scope, agent, &request.tool_name, &request.parameters)
     }
 
     fn lock(&self) -> MutexGuard<'_, BookState> {

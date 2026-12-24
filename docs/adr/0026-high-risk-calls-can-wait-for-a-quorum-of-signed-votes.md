@@ -42,11 +42,14 @@ only `n = 3f + 1`. It needs the `swarm` feature.
 
 ### A vote signs one call
 
-The call digest is SHA-256 over a domain tag and the length-prefixed kernel name
-(`name` in its configuration), the calling agent's UUID, the tool name and the
-canonical JSON of the arguments (sorted keys, no spaces). The request id isn't in
-it, so a vote approves the call, not one attempt to make it. The kernel name is,
-so a vote for one kernel doesn't approve the same call on another.
+The call digest is SHA-256 over a domain tag and the length-prefixed kernel
+scope, the calling agent's UUID, the tool name and the canonical JSON of the
+arguments (sorted keys, no spaces). The request id isn't in it, so a vote
+approves the call, not one attempt to make it. The scope is the kernel's name
+(`name` in its configuration), `#`, and a random value drawn when the kernel is
+built, so a vote for one kernel doesn't approve the same call on another, or on
+the same kernel after a restart. `Kernel::quorum_scope` returns it, so a voter
+can recompute the digest for the call they were shown.
 
 A `QuorumVote` carries the voter, the digest, `approve` or `reject`, the signing
 time and an Ed25519 signature over a domain tag, the digest, the decision, the
@@ -105,9 +108,10 @@ list or lists twice, or a rule its voters can't meet (`bft` with fewer than 4,
 - Votes are taken one at a time, in one round. There is no leader, no phases and
   no view change, because the kernel is the single place they are counted; this is
   a signed quorum, not a replicated state machine.
-- Pending votes live in the kernel's memory. A restart drops them, and the voters
-  vote again. Spent signatures are forgotten after they would have expired, which
-  is when a replay would be refused anyway.
+- Pending votes and spent signatures live in the kernel's memory. A restart
+  drops them, and the voters vote again: the new kernel's scope differs, so an
+  old vote matches no call. Within one run, spent signatures are forgotten after
+  they would have expired, which is when a replay would be refused anyway.
 - The voters' clocks must be within a minute of the kernel's.
 - Sycophancy detection isn't on the path: correlated voters still approve together.
   Choosing independent voters is the operator's job.

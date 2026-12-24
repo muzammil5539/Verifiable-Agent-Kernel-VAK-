@@ -134,8 +134,9 @@ tools:
 
 The file lists voters, each an agent id with a hex Ed25519 public key, and the
 tools whose calls need their approval. A call to a listed tool runs only once
-enough of its voters have signed an approval of that exact call (same kernel,
-agent, tool and arguments), sent with `Kernel::submit_quorum_vote`. The
+enough of its voters have signed an approval of that exact call (same kernel
+instance, agent, tool and arguments), sent with `Kernel::submit_quorum_vote`. A
+vote doesn't carry over to another copy of the kernel or survive a restart. The
 approvals are then spent. Until then the call is refused, and its reason gives
 the digest to sign; rejections that put the rule out of reach deny it. A pass
 counts as `checked`. See [ADR 0026](adr/0026-high-risk-calls-can-wait-for-a-quorum-of-signed-votes.md).

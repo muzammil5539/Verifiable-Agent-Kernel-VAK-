@@ -1655,6 +1655,15 @@ impl Kernel {
         Some(hex::encode(book.digest(agent_id, request)))
     }
 
+    /// What this kernel's quorum digests are bound to, or `None` without
+    /// `policy.quorum`. It is new each time the kernel is built. See
+    /// [`crate::swarm::quorum::QuorumBook::scope`].
+    #[cfg(feature = "swarm")]
+    #[must_use]
+    pub fn quorum_scope(&self) -> Option<&str> {
+        self.quorum.as_ref().map(|book| book.scope())
+    }
+
     /// Takes a voter's signed vote on a call (`policy.quorum`,
     /// `docs/adr/0026`), and returns the call's recorded votes.
     ///
