@@ -67,15 +67,6 @@ JSON file the `vak` command reads (see [Configuration](configuration.md)):
 kernel = VakKernel.from_config("vak.yaml")
 ```
 
-A file that leaves `resources.max_memory_mb` at its default of 256 makes
-`execute_tool` refuse calls to built-in tools and Python functions, because each agent's
-`memory_limit_bytes` defaults to 128 MiB. Add this to the file:
-
-```yaml
-resources:
-  max_memory_mb: 128
-```
-
 In Python:
 
 ```python
@@ -152,11 +143,24 @@ Once policy files are set:
 
 See [Writing policies](policies.md) for the rule language.
 
+## Signing receipts with your own key
+
+Without a key, each kernel signs its audit tree heads with a new one, so a
+receipt proves nothing about who signed it. Make a key once with
+`vak keygen audit.key`, keep the file secret, and give it to the kernel:
+
+```python
+kernel = VakKernel.from_config("vak.yaml", audit_signing_key_path="audit.key")
+```
+
+`vak pubkey audit.key` prints the public key to check receipts against.
 ## How `execute_tool` runs a tool
 
 - The tool receives `{"action": action, "params": parameters}`, the shape WASM
-  skills take. Built-in tools that read top-level arguments, such as
-  `calculator`, fail from Python for this reason; `echo` works.
+  skills take. The built-in `calculator` and
+  `data_processor` get `parameters` with `action` added as their `operation`
+  or `action` instead: `execute_tool("a", "calculator", "add",
+  {"operands": [1, 2]})`.
 - The kernel's policy decides, and its log records the decision before the
   tool runs and the outcome after. `response.receipt` names both entries and
   a signed tree head.
@@ -164,11 +168,14 @@ See [Writing policies](policies.md) for the rule language.
   `AgentNotFoundError`. A tool that ran and failed returns
   `success=False` with `error` set.
 - `timeout_ms` (default 5000) applies when it is tighter than the kernel's
-  `max_execution_time`.
-- A WASM skill runs under the smallest of `memory_limit_bytes`, the kernel's
-  `resources.max_memory_mb` and the limit in its manifest. A built-in tool or
-  a Python function runs in your process, where a per-call limit can't hold,
-  so a limit below the kernel's on one of those is refused and nothing runs.
+  `max_execution_time`. Neither applies to a Python function registered with
+  `register_tool` or `guard`: Python code can't be interrupted, so the call
+  returns when the function does, and the log records what it did.
+- A WASM skill runs under the smallest of `memory_limit_bytes` (none by
+  default), the kernel's `resources.max_memory_mb` and the limit in its
+  manifest. A built-in tool or a Python function runs in your process, where a
+  per-call limit can't hold, so a limit below the kernel's on one of those is
+  refused and nothing runs.
 
 ## Information-flow labels
 
@@ -274,6 +281,10 @@ kernel.verify_audit_chain()          # True if the log is intact
 kernel.get_audit_root_hash()         # the Merkle root, hex
 kernel.export_audit_receipt()        # {'head': {'size', 'root'}, 'timestamp_ms', 'signature', 'public_key'}
 ```
+
+Each entry for a tool call also has
+`details["request_id"]` and `details["arguments_sha256"]`, the SHA-256 of the
+arguments as JSON with sorted keys and no spaces.
 
 Only calls the kernel mediates are recorded; the SDK can't add entries of its
 own. `evaluate_policy` records nothing. Set `audit.log_path` in a config file

@@ -123,8 +123,8 @@ use tracing::{info, instrument, warn};
 
 use self::ifc::Origin;
 use self::types::{
-    AgentId, AuditEntry, AuditOutcome, AuditReceipt, KernelError, PolicyDecision, SessionId,
-    ToolRequest, ToolResponse,
+    AgentId, AuditEntry, AuditOutcome, AuditReceipt, AuditedCall, KernelError, PolicyDecision,
+    SessionId, ToolRequest, ToolResponse,
 };
 
 // Import sandbox and skill registry for WASM execution (Issue #6)
@@ -1162,11 +1162,15 @@ impl Kernel {
         declared: &Label,
         hold: bool,
     ) -> Result<(ToolResponse, Label), KernelError> {
+        // Every entry about this call names it, by the arguments as sent:
+        // handles are replaced by their values further down.
+        let call = AuditedCall::of(&request);
+
         // Stage 1: Admit.
         let principal = match self.admit(agent_id, session_id, &request).await {
             Ok(principal) => principal,
             Err((decision, error)) => {
-                self.record_rejection(agent_id, session_id, &request, decision)
+                self.record_rejection(agent_id, session_id, &request.tool_name, &call, decision)
                     .await;
                 return Err(error);
             }
@@ -1181,7 +1185,7 @@ impl Kernel {
         {
             warn!(agent_id = %agent_id, %reason, "Request over budget");
             let decision = deny(format!("Budget exceeded: {reason}"), "kernel.budget");
-            self.record_rejection(agent_id, session_id, &request, decision)
+            self.record_rejection(agent_id, session_id, &request.tool_name, &call, decision)
                 .await;
             return Err(KernelError::RateLimited {
                 reason,
@@ -1206,7 +1210,7 @@ impl Kernel {
                 // start a new one.
                 drop(guard);
                 let (decision, error) = retired_refusal(agent_id);
-                self.record_rejection(agent_id, session_id, &request, decision)
+                self.record_rejection(agent_id, session_id, &request.tool_name, &call, decision)
                     .await;
                 return Err(error);
             }
@@ -1247,8 +1251,14 @@ impl Kernel {
                     }
                     Err((decision, error)) => {
                         drop(guard);
-                        self.record_rejection(agent_id, session_id, &request, decision)
-                            .await;
+                        self.record_rejection(
+                            agent_id,
+                            session_id,
+                            &request.tool_name,
+                            &call,
+                            decision,
+                        )
+                        .await;
                         return Err(error);
                     }
                 }
@@ -1257,6 +1267,7 @@ impl Kernel {
             }
         };
         let recorded = |entry: AuditEntry, label: &Label| {
+            let entry = entry.with_call(call.clone());
             if tracking {
                 entry.with_label(label.clone())
             } else {
@@ -1637,10 +1648,11 @@ impl Kernel {
         &self,
         agent_id: &AgentId,
         session_id: &SessionId,
-        request: &ToolRequest,
+        tool: &str,
+        call: &AuditedCall,
         decision: PolicyDecision,
     ) {
-        let entry = AuditEntry::new(*agent_id, *session_id, request.tool_name.clone(), decision);
+        let entry = AuditEntry::new(*agent_id, *session_id, tool, decision).with_call(call.clone());
         self.record_refusal(entry).await;
     }
 
@@ -1653,6 +1665,15 @@ impl Kernel {
         let book = self.quorum.as_ref()?;
         book.config().tool_for(&request.tool_name)?;
         Some(hex::encode(book.digest(agent_id, request)))
+    }
+
+    /// What this kernel's quorum digests are bound to, or `None` without
+    /// `policy.quorum`. It is new each time the kernel is built. See
+    /// [`crate::swarm::quorum::QuorumBook::scope`].
+    #[cfg(feature = "swarm")]
+    #[must_use]
+    pub fn quorum_scope(&self) -> Option<&str> {
+        self.quorum.as_ref().map(|book| book.scope())
     }
 
     /// Takes a voter's signed vote on a call (`policy.quorum`,
@@ -2597,6 +2618,30 @@ mod tests {
             .unwrap();
         assert!(!response.success);
         assert!(response.error.unwrap().contains("timed out"));
+    }
+
+    #[tokio::test]
+    async fn a_handler_that_cannot_be_stopped_is_waited_for() {
+        let slow = FunctionHandler::new("slow", |req: &ToolRequest, _: &AgentId| {
+            let id = req.request_id;
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                Ok(ToolResponse::success(id, serde_json::json!("done"), 0))
+            }) as HandlerFuture
+        })
+        .runs_to_completion();
+        let mut config = config_allowing(&["slow"]);
+        config.max_execution_time = std::time::Duration::from_millis(50);
+        let kernel = Kernel::builder(config)
+            .with_tool(slow)
+            .build()
+            .await
+            .unwrap();
+        let response = kernel
+            .execute(&AgentId::new(), &SessionId::new(), request_for("slow"))
+            .await
+            .unwrap();
+        assert!(response.success, "{:?}", response.error);
     }
 
     #[tokio::test]

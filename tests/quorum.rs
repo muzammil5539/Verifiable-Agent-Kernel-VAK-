@@ -17,7 +17,7 @@ use vak::kernel::types::{
     AgentId, KernelError, PolicyDecision, SessionId, ToolRequest, ToolResponse,
 };
 use vak::kernel::{AgentRecord, Kernel, KernelConfig, ToolHandler};
-use vak::swarm::quorum::{unix_now, QuorumDecision, QuorumTally, QuorumVote};
+use vak::swarm::quorum::{call_digest, unix_now, QuorumDecision, QuorumTally, QuorumVote};
 
 fn key(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
@@ -194,6 +194,39 @@ async fn a_spent_vote_cant_be_replayed() {
     assert!(reason.contains("already used"), "{reason}");
     refused_by(&s.run(request).await, "guard.quorum");
     assert_eq!(s.runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_vote_doesnt_count_on_another_copy_of_the_kernel() {
+    // Two kernels built alike, as after a restart.
+    let first = setup("{ at_least: 1 }", |_| {}).await;
+    let second = setup("{ at_least: 1 }", |_| {}).await;
+    second
+        .kernel
+        .register_agent(AgentRecord::new(first.agent, "worker"))
+        .await
+        .unwrap();
+    let request = transfer(10);
+    let vote = first.signed(1, &request, QuorumDecision::Approve);
+    first.kernel.submit_quorum_vote(vote.clone()).await.unwrap();
+    assert!(first.run(request.clone()).await.unwrap().success);
+
+    // The signature is good, so the vote is taken, but it approves nothing.
+    second.kernel.submit_quorum_vote(vote).await.unwrap();
+    let replayed = second
+        .kernel
+        .execute(&first.agent, &SessionId::new(), request.clone())
+        .await;
+    refused_by(&replayed, "guard.quorum");
+    assert_eq!(second.runs.load(Ordering::SeqCst), 0);
+
+    // A voter can recompute the digest from the call and the scope.
+    let scope = first.kernel.quorum_scope().unwrap();
+    let digest = call_digest(scope, &first.agent, "transfer_funds", &request.parameters);
+    assert_eq!(
+        first.kernel.quorum_call_digest(&first.agent, &request),
+        Some(hex::encode(digest))
+    );
 }
 
 #[tokio::test]

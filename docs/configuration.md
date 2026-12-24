@@ -66,7 +66,7 @@ resources:
 | `trusted_skill_keys` | `[]` | Ed25519 public keys (hex) whose signatures the kernel accepts on skills. |
 | `allow_unsigned_skills` | `false` | Load unsigned skills. For development only. |
 | `enable_sandboxing` | `true` | Recorded as a constraint on allowed decisions. Skills always run in the sandbox; this doesn't turn it off. |
-| `require_signed_requests` | `false` | Not used yet. |
+| `require_signed_requests` | `false` | Signatures aren't checked yet. `true` refuses to start. |
 
 ## `audit`
 
@@ -79,7 +79,7 @@ whatever these settings say.
 | `format` | `jsonl` | `jsonl` (one entry per line, flushed on every record) or `sqlite`. |
 | `enabled` | `true` | Reported in status. The kernel records either way. |
 | `log_level`, `include_bodies` | | Not used yet. |
-| `max_log_size_bytes`, `retention_count` | | Not applied. The log is append-only and never rotated, because rotating would break its proofs. |
+| `max_log_size_bytes`, `retention_count` | | Not supported. The log is append-only and never rotated, because rotating would break its proofs. Changing either refuses to start. |
 
 The signing key for tree heads is passed separately: `vak run --key FILE` and
 `vak mcp --key FILE`, or `KernelBuilder` in Rust. Without one, a new key is
@@ -134,8 +134,9 @@ tools:
 
 The file lists voters, each an agent id with a hex Ed25519 public key, and the
 tools whose calls need their approval. A call to a listed tool runs only once
-enough of its voters have signed an approval of that exact call (same kernel,
-agent, tool and arguments), sent with `Kernel::submit_quorum_vote`. The
+enough of its voters have signed an approval of that exact call (same kernel
+instance, agent, tool and arguments), sent with `Kernel::submit_quorum_vote`. A
+vote doesn't carry over to another copy of the kernel or survive a restart. The
 approvals are then spent. Until then the call is refused, and its reason gives
 the digest to sign; rejections that put the rule out of reach deny it. A pass
 counts as `checked`. See [ADR 0026](adr/0026-high-risk-calls-can-wait-for-a-quorum-of-signed-votes.md).

@@ -33,7 +33,8 @@ class ToolRequest:
         action: The specific action/method to invoke on the tool.
         parameters: Input parameters for the tool execution.
         timeout_ms: Maximum execution time in milliseconds.
-        memory_limit_bytes: Maximum memory allocation for the tool.
+        memory_limit_bytes: A memory limit tighter than the kernel's, which
+            only a WASM skill can be held to. None takes the agent's.
         request_id: Optional unique identifier for this request.
         label: The label of data in ``parameters`` the kernel never
             returned, with labels on (see ``VakKernel.execute_tool``).
@@ -43,9 +44,8 @@ class ToolRequest:
     action: str
     parameters: dict[str, Any] = field(default_factory=dict)
     timeout_ms: int = 5000
-    # 128 MiB, as AgentConfig and the native kernel's per-skill limit: the
-    # kernel refuses a call that asks for less than it enforces.
-    memory_limit_bytes: int = 128 * 1024 * 1024
+    # None: the agent's limit, or else the kernel's alone.
+    memory_limit_bytes: int | None = None
     request_id: str | None = None
     label: dict[str, Any] | None = None
 

@@ -113,6 +113,15 @@ pub trait ToolHandler: Send + Sync {
     fn required_capabilities(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// Whether dropping the future from [`execute`](Self::execute) stops the
+    /// work. A time limit is enforced by dropping it, so a handler that
+    /// answers `false`, such as one running code on a thread that can't be
+    /// interrupted, has no time limit: the call is answered with what really
+    /// happened, however long that takes.
+    fn stops_when_dropped(&self) -> bool {
+        true
+    }
 }
 
 /// Metadata about a registered handler
@@ -251,11 +260,16 @@ impl CustomHandlerRegistry {
         tool_call: &ToolRequest,
         agent_id: &AgentId,
     ) -> HandlerResult<ToolResponse> {
-        let handlers = self.handlers.read().await;
-
-        let handler = handlers
-            .get(&tool_call.tool_name)
-            .ok_or_else(|| HandlerError::NotFound(tool_call.tool_name.clone()))?;
+        // Hand the handler out and let the map go before running it. The lock
+        // prefers writers, so a guard held across a slow handler would stall
+        // every other call as soon as a tool was being registered.
+        let handler = {
+            let handlers = self.handlers.read().await;
+            handlers
+                .get(&tool_call.tool_name)
+                .map(Arc::clone)
+                .ok_or_else(|| HandlerError::NotFound(tool_call.tool_name.clone()))?
+        };
 
         // Check if handler is enabled
         let metadata = self.metadata.read().await;
@@ -276,11 +290,16 @@ impl CustomHandlerRegistry {
         );
 
         // Execute with the registry's timeout, or the request's if sooner.
-        let handler = Arc::clone(handler);
         let call_clone = tool_call.clone();
         let agent_clone = *agent_id;
         let limit = tool_call.time_limit(std::time::Duration::from_millis(self.default_timeout_ms));
         let limit_ms = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+
+        // Reporting a timeout for work that goes on would record a failure
+        // for something that may still happen.
+        if !handler.stops_when_dropped() {
+            return handler.execute(&call_clone, &agent_clone).await;
+        }
 
         let result = tokio::time::timeout(limit, async move {
             handler.execute(&call_clone, &agent_clone).await
@@ -338,6 +357,7 @@ where
     name: String,
     description: String,
     func: F,
+    stops_when_dropped: bool,
 }
 
 impl<F> FunctionHandler<F>
@@ -350,7 +370,15 @@ where
             name: name.into(),
             description: String::new(),
             func,
+            stops_when_dropped: true,
         }
+    }
+
+    /// Say that the function's work goes on if its future is dropped, so no
+    /// time limit applies ([`ToolHandler::stops_when_dropped`]).
+    pub fn runs_to_completion(mut self) -> Self {
+        self.stops_when_dropped = false;
+        self
     }
 
     /// Set the description
@@ -374,6 +402,10 @@ where
 
     fn description(&self) -> &str {
         &self.description
+    }
+
+    fn stops_when_dropped(&self) -> bool {
+        self.stops_when_dropped
     }
 }
 
@@ -406,6 +438,69 @@ mod tests {
         fn description(&self) -> &str {
             "Test handler for unit tests"
         }
+    }
+
+    struct Waits(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+
+    impl ToolHandler for Waits {
+        fn execute(&self, call: &ToolRequest, _agent_id: &AgentId) -> HandlerFuture {
+            let (started, finish) = (Arc::clone(&self.0), Arc::clone(&self.1));
+            let request_id = call.request_id;
+            Box::pin(async move {
+                started.notify_one();
+                finish.notified().await;
+                Ok(ToolResponse::success(
+                    request_id,
+                    serde_json::Value::Null,
+                    0,
+                ))
+            })
+        }
+
+        fn name(&self) -> &str {
+            "waits"
+        }
+
+        fn description(&self) -> &str {
+            "Runs until told to finish"
+        }
+    }
+
+    #[tokio::test]
+    async fn a_running_call_does_not_stall_registration_or_other_calls() {
+        let registry = Arc::new(CustomHandlerRegistry::new());
+        let started = Arc::new(tokio::sync::Notify::new());
+        let finish = Arc::new(tokio::sync::Notify::new());
+        registry
+            .register(Waits(Arc::clone(&started), Arc::clone(&finish)))
+            .await
+            .unwrap();
+
+        let slow = tokio::spawn({
+            let registry = Arc::clone(&registry);
+            async move {
+                let call = ToolRequest::new("waits", serde_json::json!({}));
+                registry.execute(&call, &AgentId::new()).await
+            }
+        });
+        started.notified().await;
+
+        let other = TestHandler {
+            name: "other".into(),
+        };
+        let second = std::time::Duration::from_secs(1);
+        tokio::time::timeout(second, registry.register(other))
+            .await
+            .expect("registration waited for a running call")
+            .unwrap();
+        let call = ToolRequest::new("other", serde_json::json!({}));
+        tokio::time::timeout(second, registry.execute(&call, &AgentId::new()))
+            .await
+            .expect("a call waited for another tool's call")
+            .unwrap();
+
+        finish.notify_one();
+        slow.await.unwrap().unwrap();
     }
 
     #[tokio::test]

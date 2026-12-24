@@ -147,13 +147,13 @@ class TestToolRequest:
         assert request.timeout_ms == 5000
 
     def test_request_default_memory_limit(self):
-        """Test default memory limit (128 MiB, as the kernel enforces)."""
+        """Test a request sets no memory limit of its own."""
         request = ToolRequest(
             tool_id="test",
             agent_id="agent",
             action="test"
         )
-        assert request.memory_limit_bytes == 128 * 1024 * 1024
+        assert request.memory_limit_bytes is None
 
     def test_request_custom_limits(self):
         """Test custom timeout and memory limits."""
@@ -441,9 +441,9 @@ class TestAgentConfig:
         assert new_config.allowed_tools.count("calculator") == 1
 
     def test_default_memory_limit(self):
-        """Test default memory limit is 128 MB."""
+        """Test an agent sets no memory limit of its own."""
         config = AgentConfig(agent_id="agent-1", name="Test")
-        assert config.memory_limit_bytes == 128 * 1024 * 1024
+        assert config.memory_limit_bytes is None
 
     def test_default_max_concurrent_requests(self):
         """Test default max concurrent requests."""

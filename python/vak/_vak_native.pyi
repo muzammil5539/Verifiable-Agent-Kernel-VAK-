@@ -209,12 +209,18 @@ class Kernel:
     # -- Lifecycle --------------------------------------------------------
 
     @staticmethod
-    def default() -> "Kernel":
-        """A kernel with the default configuration, skills getting 128 MiB."""
+    def default(audit_signing_key_path: Optional[str] = None) -> "Kernel":
+        """A kernel with the default configuration, skills getting 128 MiB.
+
+        ``audit_signing_key_path`` names a secret key file from
+        ``vak keygen`` that signs audit tree heads; without it the key is new
+        for every kernel. The other constructors take it too."""
         ...
 
     @staticmethod
-    def from_config(path: str) -> "Kernel":
+    def from_config(
+        path: str, audit_signing_key_path: Optional[str] = None
+    ) -> "Kernel":
         """A kernel configured by the file at ``path`` (YAML, JSON or TOML).
 
         Raises:
@@ -224,7 +230,9 @@ class Kernel:
         ...
 
     @staticmethod
-    def from_settings(settings: Dict[str, Any]) -> "Kernel":
+    def from_settings(
+        settings: Dict[str, Any], audit_signing_key_path: Optional[str] = None
+    ) -> "Kernel":
         """A kernel with the default configuration and these settings.
 
         Keys: ``name``, ``allowed_tools`` (non-empty replaces the default
@@ -289,7 +297,7 @@ class Kernel:
         action: str,
         params: Dict[str, Any],
         timeout_ms: int,
-        memory_limit: int,
+        memory_limit: Optional[int],
         label: Optional[Dict[str, Any]] = None,
         hold: bool = False,
     ) -> Dict[str, Any]:
@@ -299,7 +307,10 @@ class Kernel:
         WASM skills take. The kernel's policy decides, its audit log records
         the decision before the tool runs and the outcome after, and the
         call stops at ``timeout_ms`` or the kernel's own limit, whichever is
-        sooner. A WASM skill runs under ``memory_limit`` when it is tighter
+        sooner (a registered Python function can't be stopped, so it has
+        neither). The built-in ``calculator`` and ``data_processor`` get
+        ``params`` with ``action`` added as their ``operation`` or ``action``;
+        every other tool gets ``{"action": ..., "params": ...}``. A WASM skill runs under ``memory_limit`` when it is tighter
         than the kernel's limit. With ``policy.labels.enabled``, ``label``
         declares the label of data the kernel never returned (any of
         ``integrity``, ``readers`` and ``sources``). With ``hold``, the

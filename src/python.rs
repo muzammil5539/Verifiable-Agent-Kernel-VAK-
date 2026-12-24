@@ -29,7 +29,7 @@
 //! kernel.register_agent(agent)
 //!
 //! # Execute a tool
-//! response = kernel.execute_tool("my-agent", "calculator", "add", {"a": 1, "b": 2})
+//! response = kernel.execute_tool("my-agent", "calculator", "add", {"operands": [1, 2]})
 //! print(response.result)
 //! ```
 
@@ -402,9 +402,28 @@ pub struct PyKernel {
     agents: HashMap<String, NativeAgent>,
 }
 
-/// Starts a runtime and, on it, a kernel configured by `config`.
+/// The audit signing key in the file at `path`: 32 bytes in hex, as
+/// `vak keygen` writes it.
 #[cfg(feature = "python")]
-fn native_kernel(config: KernelConfig) -> PyResult<(Arc<tokio::runtime::Runtime>, Arc<Kernel>)> {
+fn signing_key_from_file(path: &str) -> PyResult<ed25519_dalek::SigningKey> {
+    let bad = |why: String| PyValueError::new_err(format!("audit signing key '{path}': {why}"));
+    let text = std::fs::read_to_string(path).map_err(|e| bad(e.to_string()))?;
+    let bytes: [u8; 32] = hex::decode(text.trim())
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| bad("a secret key is 32 bytes (64 hex characters)".to_string()))?;
+    Ok(ed25519_dalek::SigningKey::from_bytes(&bytes))
+}
+
+/// Starts a runtime and, on it, a kernel configured by `config`, signing
+/// audit tree heads with the key in `key_path`, or with a new one if there
+/// is none.
+#[cfg(feature = "python")]
+fn native_kernel(
+    config: KernelConfig,
+    key_path: Option<&str>,
+) -> PyResult<(Arc<tokio::runtime::Runtime>, Arc<Kernel>)> {
+    let key = key_path.map(signing_key_from_file).transpose()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("vak-python")
@@ -412,9 +431,43 @@ fn native_kernel(config: KernelConfig) -> PyResult<(Arc<tokio::runtime::Runtime>
         .build()
         .map_err(|e| PyRuntimeError::new_err(format!("Failed to start the kernel runtime: {e}")))?;
     let kernel = runtime
-        .block_on(Kernel::new(config))
+        .block_on(async {
+            let mut builder = Kernel::builder(config);
+            if let Some(key) = key {
+                builder = builder.with_audit_signing_key(key);
+            }
+            builder.build().await
+        })
         .map_err(|e| PyRuntimeError::new_err(format!("Failed to start the kernel: {e}")))?;
     Ok((Arc::new(runtime), Arc::new(kernel)))
+}
+
+/// The parameters a tool gets from `execute_tool`. The built-in `calculator`
+/// and `data_processor` read their arguments at the top level, with `action`
+/// as the calculator's `operation` and the data processor's `action`. Every
+/// other tool gets `{"action": ..., "params": ...}`.
+#[cfg(feature = "python")]
+fn tool_parameters(
+    tool: &str,
+    action: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let key = match tool {
+        "calculator" => "operation",
+        "data_processor" => "action",
+        _ => return Ok(serde_json::json!({"action": action, "params": params})),
+    };
+    let serde_json::Value::Object(mut params) = params else {
+        return Err("params must be a dict".to_string());
+    };
+    let action = serde_json::Value::from(action);
+    if params.get(key).is_some_and(|given| *given != action) {
+        return Err(format!(
+            "{tool}: params['{key}'] differs from the call's action"
+        ));
+    }
+    params.insert(key.to_string(), action);
+    Ok(serde_json::Value::Object(params))
 }
 
 /// Calls a tool registered from Python with `params` as keyword arguments,
@@ -548,6 +601,14 @@ impl PyKernel {
             "previous_hash": entry.previous_hash,
             "outcome": entry.outcome,
         });
+        // Which call it was, on entries for tool calls.
+        if let (Some(call), Some(map)) = (&entry.call, details.as_object_mut()) {
+            map.insert("request_id".to_string(), call.request_id.to_string().into());
+            map.insert(
+                "arguments_sha256".to_string(),
+                call.arguments_sha256.clone().into(),
+            );
+        }
         // What each guard that ran said (docs/adr/0013), on entries for calls
         // that reached the Guard stage.
         if let (Some(guards), Some(map)) = (&entry.guards, details.as_object_mut()) {
@@ -578,10 +639,11 @@ impl PyKernel {
     /// A kernel with the default configuration, except that WASM skills get
     /// [`NATIVE_SKILL_MEMORY_MB`] of memory.
     #[staticmethod]
-    fn default() -> PyResult<Self> {
+    #[pyo3(signature = (audit_signing_key_path=None))]
+    fn default(audit_signing_key_path: Option<&str>) -> PyResult<Self> {
         let mut config = KernelConfig::default();
         config.resources.max_memory_mb = NATIVE_SKILL_MEMORY_MB;
-        let (runtime, kernel) = native_kernel(config)?;
+        let (runtime, kernel) = native_kernel(config, audit_signing_key_path)?;
         Ok(Self::from_kernel(runtime, kernel))
     }
 
@@ -593,11 +655,12 @@ impl PyKernel {
     /// `ValueError` if the file can't be read or parsed. There is no
     /// fallback to the default configuration.
     #[staticmethod]
-    fn from_config(path: &str) -> PyResult<Self> {
+    #[pyo3(signature = (path, audit_signing_key_path=None))]
+    fn from_config(path: &str, audit_signing_key_path: Option<&str>) -> PyResult<Self> {
         let config = KernelConfig::from_file(path).map_err(|e| {
             PyValueError::new_err(format!("Failed to load kernel config '{path}': {e}"))
         })?;
-        let (runtime, kernel) = native_kernel(config)?;
+        let (runtime, kernel) = native_kernel(config, audit_signing_key_path)?;
         Ok(Self::from_kernel(runtime, kernel))
     }
 
@@ -623,7 +686,11 @@ impl PyKernel {
     /// `ValueError` for an unknown key or a value of the wrong type, so a
     /// setting is never silently dropped.
     #[staticmethod]
-    fn from_settings(settings: Bound<'_, PyDict>) -> PyResult<Self> {
+    #[pyo3(signature = (settings, audit_signing_key_path=None))]
+    fn from_settings(
+        settings: Bound<'_, PyDict>,
+        audit_signing_key_path: Option<&str>,
+    ) -> PyResult<Self> {
         let settings = py_to_json(settings.as_any().clone())?;
         let serde_json::Value::Object(settings) = settings else {
             return Err(PyValueError::new_err("settings must be a dict"));
@@ -727,7 +794,7 @@ impl PyKernel {
                 }
             }
         }
-        let (runtime, kernel) = native_kernel(config)?;
+        let (runtime, kernel) = native_kernel(config, audit_signing_key_path)?;
         Ok(Self::from_kernel(runtime, kernel))
     }
 
@@ -887,7 +954,7 @@ impl PyKernel {
         action: &str,
         params: Bound<'py, PyDict>,
         timeout_ms: u64,
-        memory_limit: u64,
+        memory_limit: Option<u64>,
         label: Option<Bound<'py, PyDict>>,
         hold: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
@@ -910,11 +977,9 @@ impl PyKernel {
         }
 
         let params_val = py_to_json(params.as_any().clone())?;
-        let mut request = ToolRequest::new(
-            tool_id,
-            serde_json::json!({"action": action, "params": params_val}),
-        )
-        .with_timeout(timeout_ms);
+        let parameters =
+            tool_parameters(tool_id, action, params_val).map_err(PyValueError::new_err)?;
+        let mut request = ToolRequest::new(tool_id, parameters).with_timeout(timeout_ms);
         // Only a limit tighter than the kernel's changes anything. The kernel
         // holds a WASM skill to it and refuses it for a tool that runs in its
         // own process, where no per-call limit can hold.
@@ -924,8 +989,8 @@ impl PyKernel {
             .resources
             .max_memory_mb
             .saturating_mul(1024 * 1024);
-        if memory_limit < kernel_bytes {
-            request = request.with_memory_limit(memory_limit);
+        if let Some(limit) = memory_limit.filter(|limit| *limit < kernel_bytes) {
+            request = request.with_memory_limit(limit);
         }
 
         // Release the GIL while the tool runs.
@@ -1067,9 +1132,9 @@ impl PyKernel {
     /// the tool (for example `security.allowed_tools`).
     ///
     /// The function runs in this process, with the GIL, on one of the
-    /// kernel's threads. A call that overruns the kernel's time limit is
-    /// answered as timed out, but Python code can't be interrupted, so the
-    /// function itself runs on until it returns.
+    /// kernel's threads. Python code can't be interrupted, so no time limit
+    /// applies to it: the call is answered when the function returns, and
+    /// the log records what it really did.
     ///
     /// # Errors
     ///
@@ -1104,7 +1169,8 @@ impl PyKernel {
                     Err(e) => Err(HandlerError::ExecutionFailed(e.to_string())),
                 }
             }) as HandlerFuture
-        });
+        })
+        .runs_to_completion();
         let kernel = Arc::clone(&self.kernel);
         self.runtime
             .block_on(kernel.register_tool(handler))
@@ -1439,7 +1505,7 @@ mod tests {
 
     #[test]
     fn test_py_kernel_creation() {
-        let kernel = PyKernel::default().unwrap();
+        let kernel = PyKernel::default(None).unwrap();
         assert!(kernel.is_initialized());
     }
 
@@ -1494,7 +1560,7 @@ mod tests {
                     "say",
                     params,
                     5_000,
-                    u64::MAX,
+                    Some(u64::MAX),
                     None,
                     false,
                 )
@@ -1512,7 +1578,7 @@ mod tests {
                     "say",
                     params,
                     5_000,
-                    u64::MAX,
+                    Some(u64::MAX),
                     None,
                     false,
                 )
@@ -1573,7 +1639,7 @@ mod tests {
                     "say",
                     PyDict::new(py),
                     5_000,
-                    u64::MAX,
+                    Some(u64::MAX),
                     None,
                     false,
                 )
@@ -1628,7 +1694,7 @@ mod tests {
                     "say",
                     PyDict::new(py),
                     5_000,
-                    u64::MAX,
+                    Some(u64::MAX),
                     label,
                     false,
                 )
@@ -1662,7 +1728,7 @@ mod tests {
                 assert!(err.is_instance_of::<PyValueError>(py), "{err}");
             }
 
-            let mut unlabelled = PyKernel::default().unwrap();
+            let mut unlabelled = PyKernel::default(None).unwrap();
             unlabelled
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
@@ -1735,7 +1801,7 @@ mod tests {
                         "say",
                         params,
                         5_000,
-                        u64::MAX,
+                        Some(u64::MAX),
                         None,
                         hold,
                     )
@@ -1795,7 +1861,7 @@ mod tests {
             assert!(err.is_instance_of::<PyValueError>(py), "{err}");
 
             // With labels off nothing is held.
-            let mut unlabelled = PyKernel::default().unwrap();
+            let mut unlabelled = PyKernel::default(None).unwrap();
             unlabelled
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
@@ -1815,7 +1881,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let mut kernel = PyKernel::default().unwrap();
+            let mut kernel = PyKernel::default(None).unwrap();
             kernel
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
@@ -1830,7 +1896,7 @@ mod tests {
                     "say",
                     params,
                     5_000,
-                    128 << 20,
+                    Some(128 << 20),
                     None,
                     false,
                 )
@@ -1880,7 +1946,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let mut kernel = PyKernel::default().unwrap();
+            let mut kernel = PyKernel::default(None).unwrap();
             let config = PyDict::new(py);
             config
                 .set_item("allowed_tools", vec!["calculator"])
@@ -1912,7 +1978,7 @@ mod tests {
                     "say",
                     PyDict::new(py),
                     5_000,
-                    128 << 20,
+                    Some(128 << 20),
                     None,
                     false,
                 )
@@ -1936,7 +2002,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let mut kernel = PyKernel::default().unwrap();
+            let mut kernel = PyKernel::default(None).unwrap();
             kernel
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
                 .unwrap();
@@ -1948,7 +2014,7 @@ mod tests {
                     "run",
                     PyDict::new(py),
                     5_000,
-                    memory,
+                    Some(memory),
                     None,
                     false,
                 )
@@ -1982,7 +2048,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let kernel = PyKernel::default().unwrap();
+            let kernel = PyKernel::default(None).unwrap();
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(
                 dir.path().join("echo.wat"),
@@ -2020,7 +2086,7 @@ mod tests {
                 .set_item("blocked_tools", vec!["calculator"])
                 .unwrap();
             settings.set_item("timeout_ms", 2_000).unwrap();
-            let mut kernel = PyKernel::from_settings(settings).unwrap();
+            let mut kernel = PyKernel::from_settings(settings, None).unwrap();
             assert_eq!(kernel.kernel.config().max_execution_time.as_millis(), 2_000);
             kernel
                 .register_agent("agent-1", "Agent One", PyDict::new(py))
@@ -2044,14 +2110,14 @@ mod tests {
 
             let unknown = PyDict::new(py);
             unknown.set_item("cache_ttl_seconds", 5).unwrap();
-            let refused = PyKernel::from_settings(unknown).unwrap_err();
+            let refused = PyKernel::from_settings(unknown, None).unwrap_err();
             assert!(
                 refused.to_string().contains("unknown kernel setting"),
                 "{refused}"
             );
             let wrong = PyDict::new(py);
             wrong.set_item("default_decision", "maybe").unwrap();
-            assert!(PyKernel::from_settings(wrong).is_err());
+            assert!(PyKernel::from_settings(wrong, None).is_err());
         });
     }
 
@@ -2060,7 +2126,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|_py| {
-            let missing = PyKernel::from_config("/nonexistent/kernel.yaml").unwrap_err();
+            let missing = PyKernel::from_config("/nonexistent/kernel.yaml", None).unwrap_err();
             assert!(missing.to_string().contains("Failed to load kernel config"));
         });
     }
@@ -2070,7 +2136,7 @@ mod tests {
         Python::initialize();
 
         Python::attach(|py| {
-            let mut kernel = PyKernel::default().unwrap();
+            let mut kernel = PyKernel::default(None).unwrap();
             let empty_dict = PyDict::new(py);
 
             kernel

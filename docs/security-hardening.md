@@ -104,6 +104,11 @@ can't rewrite:
 vak audit head --log /var/lib/vak/audit.jsonl --key /etc/vak/audit.key
 ```
 
+Cutting entries off the end of a log leaves the rest verifiable. To catch
+that, pass a saved head back:
+`vak audit verify --log LOG --head head.json --public-key HEX` fails unless
+every entry the head covers is still there.
+
 **Verify.** `vak audit verify` checks the whole log, and
 `vak receipt verify` checks one call's receipt against a public key you
 trust. Both exit non-zero on any mismatch, so they can run in monitoring.
@@ -216,8 +221,10 @@ These exist but don't protect you yet. See [Status](status.md) for the full
 list.
 
 - **Zero-knowledge proofs** (`experimental-zk`): not a sound proof system.
-- **`security.require_signed_requests`**, `resources.max_cpu_time_ms`,
-  `max_connections` and the request and response size limits: not used yet.
+- **`security.require_signed_requests`**: signatures aren't checked, so the
+  kernel refuses to start with it on.
+- `resources.max_cpu_time_ms`, `max_connections` and the request and response
+  size limits: not used yet.
 - **`max_concurrent_agents`**: reported, not enforced.
 
 ## Reporting a vulnerability

@@ -426,6 +426,75 @@ impl ToolRequest {
     }
 }
 
+/// JSON with object keys sorted and no whitespace, whatever order the value
+/// holds them in.
+#[must_use]
+pub fn canonical_json(value: &serde_json::Value) -> String {
+    let mut out = String::new();
+    write_canonical(value, &mut out);
+    out
+}
+
+fn write_canonical(value: &serde_json::Value, out: &mut String) {
+    match value {
+        serde_json::Value::Object(map) => {
+            out.push('{');
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            for (i, key) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::Value::String(key.clone()).to_string());
+                out.push(':');
+                if let Some(inner) = map.get(key) {
+                    write_canonical(inner, out);
+                }
+            }
+            out.push('}');
+        }
+        serde_json::Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
+    }
+}
+
+/// Which call an audit entry is about, without holding its arguments.
+///
+/// Someone who has the request can show it is the one that was decided on:
+/// the request id matches, and so does the digest of its arguments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditedCall {
+    /// [`ToolRequest::request_id`].
+    pub request_id: Uuid,
+    /// Hex SHA-256 of the arguments' [`canonical_json`], as the agent sent
+    /// them: a value handle (`docs/adr/0028`) is digested as the handle, not
+    /// as the value it stands for.
+    pub arguments_sha256: String,
+}
+
+impl AuditedCall {
+    /// The record of `request`, taken before the kernel changes it.
+    #[must_use]
+    pub fn of(request: &ToolRequest) -> Self {
+        Self {
+            request_id: request.request_id,
+            arguments_sha256: format!(
+                "{:x}",
+                Sha256::digest(canonical_json(&request.parameters).as_bytes())
+            ),
+        }
+    }
+}
+
 /// The response from a tool execution.
 ///
 /// `ToolResponse` contains the result of executing a tool request,
@@ -599,6 +668,13 @@ pub struct AuditEntry {
     /// stage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<Label>,
+
+    /// The call this entry is about: on every entry for a mediated call,
+    /// refused or allowed, and on its outcome. Absent on entries that aren't
+    /// about a tool call (`quorum.vote`, retiring an agent) and on entries
+    /// written before 0.5.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<AuditedCall>,
 }
 
 impl AuditEntry {
@@ -622,6 +698,7 @@ impl AuditEntry {
             outcome: None,
             guards: None,
             label: None,
+            call: None,
         };
         entry.hash = entry.compute_hash();
         entry
@@ -662,6 +739,14 @@ impl AuditEntry {
         self
     }
 
+    /// Records which call the entry is about.
+    #[must_use]
+    pub fn with_call(mut self, call: AuditedCall) -> Self {
+        self.call = Some(call);
+        self.hash = self.compute_hash();
+        self
+    }
+
     /// Computes the SHA-256 hash for an audit entry.
     ///
     /// The digest commits to *every* field that carries meaning, including the
@@ -671,8 +756,8 @@ impl AuditEntry {
     ///
     /// Fields are length-prefixed so that no two distinct entries can produce
     /// the same pre-image by shifting bytes across field boundaries. The
-    /// guard checks, the label and the outcome are absorbed only when
-    /// present, each behind its own tag, so an entry without them hashes
+    /// guard checks, the label, the outcome and the call are absorbed only
+    /// when present, each behind its own tag, so an entry without them hashes
     /// exactly as entries did before they existed.
     fn compute_hash(&self) -> String {
         fn absorb(hasher: &mut Sha256, field: &[u8]) {
@@ -713,6 +798,11 @@ impl AuditEntry {
                 &mut hasher,
                 &serde_json::to_vec(outcome).unwrap_or_default(),
             );
+        }
+
+        if let Some(call) = &self.call {
+            absorb(&mut hasher, b"call");
+            absorb(&mut hasher, &serde_json::to_vec(call).unwrap_or_default());
         }
 
         format!("{:x}", hasher.finalize())

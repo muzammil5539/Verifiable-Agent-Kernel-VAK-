@@ -226,6 +226,66 @@ fn a_tampered_log_fails_verification() {
 }
 
 #[test]
+fn a_cut_off_log_fails_against_a_saved_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let public = setup(path);
+    let run = |args: &str| {
+        let output = vak(
+            path,
+            &[
+                "run",
+                "-c",
+                "vak.yaml",
+                "--key",
+                "key.hex",
+                "calculator",
+                args,
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+    };
+    let verify = |extra: &[&str]| {
+        let mut args = vec!["audit", "verify", "--log", "audit.jsonl"];
+        args.extend_from_slice(extra);
+        vak(path, &args)
+    };
+    let against_head = ["--head", "head.json", "--public-key", public.as_str()];
+
+    run(ADD);
+    let head = vak(
+        path,
+        &["audit", "head", "--log", "audit.jsonl", "--key", "key.hex"],
+    );
+    fs::write(path.join("head.json"), &head.stdout).unwrap();
+    // Entries added since the head was saved are fine.
+    run(ADD);
+    let ok = verify(&against_head);
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    assert_eq!(json(&ok)["covered_by_head"], 2);
+    assert_eq!(json(&ok)["entries"], 4);
+
+    // Drop everything but the first entry: what is left still chains.
+    let log = path.join("audit.jsonl");
+    let text = fs::read_to_string(&log).unwrap();
+    let first: String = text.split_inclusive('\n').take(1).collect();
+    fs::write(&log, first).unwrap();
+    assert_eq!(verify(&[]).status.code(), Some(0));
+    let cut = verify(&against_head);
+    assert_eq!(cut.status.code(), Some(5), "{cut:?}");
+
+    // An emptied log fails too.
+    fs::write(&log, "").unwrap();
+    assert_eq!(verify(&against_head).status.code(), Some(5));
+
+    // The head has to be signed by the key you name, and both go together.
+    let other = vak(path, &["keygen", "other.hex"]);
+    let wrong = verify(&["--head", "head.json", "--public-key", &stdout(&other)]);
+    assert_eq!(wrong.status.code(), Some(5), "{wrong:?}");
+    assert_eq!(verify(&["--head", "head.json"]).status.code(), Some(2));
+}
+
+#[test]
 fn a_missing_log_is_not_created() {
     let dir = tempfile::tempdir().unwrap();
     let verify = vak(dir.path(), &["audit", "verify", "--log", "nope.jsonl"]);

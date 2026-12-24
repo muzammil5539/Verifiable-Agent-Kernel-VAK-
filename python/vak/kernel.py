@@ -123,6 +123,7 @@ class VakKernel:
         config_path: str | Path | None = None,
         *,
         config: KernelConfig | None = None,
+        audit_signing_key_path: str | Path | None = None,
     ) -> None:
         """
         Initialize a new VAK Kernel instance.
@@ -134,6 +135,10 @@ class VakKernel:
                 Its security and policy settings configure the kernel. Give
                 either a file or settings: a file together with non-default
                 settings is an error, so neither is silently ignored.
+            audit_signing_key_path: A secret key file written by
+                ``vak keygen``, which signs the audit tree heads, so a
+                receipt can be checked against a public key you already
+                hold. Without it the key is new for every kernel.
         """
         if config and config.config_path:
             self._config_path: Path | None = Path(config.config_path)
@@ -143,6 +148,9 @@ class VakKernel:
             self._config_path = None
 
         self._config = config or KernelConfig()
+        self._audit_signing_key_path = (
+            None if audit_signing_key_path is None else str(audit_signing_key_path)
+        )
         self._is_initialized = False
         self._native_kernel: Any = None
         self._registered_agents: dict[str, AgentConfig] = {}
@@ -150,12 +158,19 @@ class VakKernel:
         self._swarm = LocalSwarm()
 
     @classmethod
-    def from_config(cls, config_path: str | Path) -> VakKernel:
+    def from_config(
+        cls,
+        config_path: str | Path,
+        *,
+        audit_signing_key_path: str | Path | None = None,
+    ) -> VakKernel:
         """
         Create and initialize a kernel from a configuration file.
 
         Args:
             config_path: Path to the kernel's configuration file.
+            audit_signing_key_path: The key that signs audit tree heads, as
+                for ``VakKernel``.
 
         Returns:
             An initialized VakKernel instance.
@@ -163,7 +178,7 @@ class VakKernel:
         Raises:
             VakError: If the file can't be loaded or the kernel can't start.
         """
-        kernel = cls(config_path)
+        kernel = cls(config_path, audit_signing_key_path=audit_signing_key_path)
         kernel.initialize()
         return kernel
 
@@ -221,9 +236,13 @@ class VakKernel:
                 )
             try:
                 if self._config_path:
-                    self._native_kernel = native.Kernel.from_config(str(self._config_path))
+                    self._native_kernel = native.Kernel.from_config(
+                        str(self._config_path), self._audit_signing_key_path
+                    )
                 else:
-                    self._native_kernel = native.Kernel.from_settings(settings)
+                    self._native_kernel = native.Kernel.from_settings(
+                        settings, self._audit_signing_key_path
+                    )
             except Exception as e:
                 raise VakError(f"Failed to initialize kernel: {e}") from e
 
@@ -313,7 +332,9 @@ class VakKernel:
         applied, so ``execute_tool`` can still refuse a call this allows.
         ``execute_tool`` sends a tool
         ``{"action": ..., "params": ...}``; to ask about exactly that call,
-        pass those as ``context``.
+        pass those as ``context``. The built-in ``calculator`` and
+        ``data_processor`` get the parameters themselves, with the action as
+        their ``operation`` or ``action``.
 
         The kernel's policy comes from its configuration: the
         ``KernelConfig`` security and policy settings, or the config file.
@@ -412,9 +433,11 @@ class VakKernel:
         Args:
             agent_id: The ID of the agent making the request.
             tool_id: The ID of the tool to execute.
-            action: The action/method to invoke on the tool.
+            action: The action/method to invoke on the tool. For the built-in
+                ``calculator`` and ``data_processor``, the operation.
             parameters: Input parameters for the tool.
             timeout_ms: Time limit; applies when tighter than the kernel's.
+                A Python function can't be interrupted, so it has none.
             memory_limit_bytes: Memory limit; a WASM skill runs under it
                 when it is tighter than the kernel's. A built-in tool or a
                 Python function can't be held to one, so a tighter limit on
@@ -456,7 +479,9 @@ class VakKernel:
             raise ToolExecutionError(tool_id, "no kernel is available to run it; nothing ran")
 
         agent = self._registered_agents[agent_id]
-        memory_limit = memory_limit_bytes or agent.memory_limit_bytes
+        memory_limit = (
+            agent.memory_limit_bytes if memory_limit_bytes is None else memory_limit_bytes
+        )
         try:
             result = self._native_kernel.execute_tool(
                 tool_id, agent_id, action, parameters or {}, timeout_ms, memory_limit,
@@ -573,7 +598,9 @@ class VakKernel:
         Registering authorizes no one: the kernel's policy still has to
         allow the tool, for example through
         ``SecurityConfig(allowed_tools=[name])``. The function runs in this
-        process, so register only code you trust.
+        process, so register only code you trust. Python code can't be
+        interrupted, so no time limit applies to it: the call returns when
+        ``func`` does, and the log records what it really did.
 
         Raises:
             TypeError: ``func`` isn't callable.
@@ -605,7 +632,8 @@ class VakKernel:
                 \"\"\"Refund an order.\"\"\"
                 ...
 
-        The guarded function returns what ``func`` returns.
+        The guarded function returns what ``func`` returns, however long it
+        takes: VAK can't interrupt Python code, so it applies no time limit.
 
         Raises:
             PolicyViolationError: The kernel's policy refused the call.

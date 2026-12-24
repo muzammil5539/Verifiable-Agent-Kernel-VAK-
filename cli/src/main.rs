@@ -19,7 +19,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde_json::{json, Value};
 
-use vak::audit::transparency::{verify_inclusion, SignedTreeHead};
+use vak::audit::transparency::{verify_inclusion, MerkleLog, SignedTreeHead};
 use vak::kernel::config::KernelConfig;
 use vak::kernel::types::{AuditReceipt, KernelError, PolicyDecision};
 use vak::kernel::{AuditLog, FileAuditLog, Kernel, SqliteAuditLog};
@@ -133,7 +133,21 @@ struct CallArgs {
 #[derive(Subcommand)]
 enum AuditCommand {
     /// Verify every entry of a log and print its size and Merkle root.
-    Verify(LogArgs),
+    ///
+    /// Entries cut off the end of a log leave the rest intact, so this only
+    /// notices them when you give it a head saved earlier with `--head`.
+    Verify {
+        #[command(flatten)]
+        log: LogArgs,
+        /// A signed head from `vak audit head`: fail unless the log still
+        /// holds every entry it covers, unchanged.
+        #[arg(long, requires = "public_key")]
+        head: Option<PathBuf>,
+        /// The audit public key you trust, hex (from `vak pubkey`), which
+        /// must have signed `--head`.
+        #[arg(long, requires = "head")]
+        public_key: Option<String>,
+    },
     /// Sign the log's current tree head with your audit key, to publish it.
     Head {
         #[command(flatten)]
@@ -217,7 +231,11 @@ async fn main() -> ExitCode {
         Command::Check(call) => check(call).await,
         Command::Run { call, key } => run(call, key.as_deref()).await,
         Command::Audit { command } => match command {
-            AuditCommand::Verify(log) => audit_verify(&log).await,
+            AuditCommand::Verify {
+                log,
+                head,
+                public_key,
+            } => audit_verify(&log, head.as_deref().zip(public_key.as_deref())).await,
             AuditCommand::Head { log, key } => audit_head(&log, &key).await,
         },
         Command::Receipt { command } => match command {
@@ -405,10 +423,44 @@ async fn open_log(args: &LogArgs) -> Result<Arc<dyn AuditLog>, Failure> {
     opened.map_err(|e| Failure::verify(format!("{}: {e}", args.path.display())))
 }
 
-async fn audit_verify(args: &LogArgs) -> Outcome {
+/// The signed head in the file at `path`, checked against `public_key`.
+fn read_head(path: &Path, public_key: &str) -> Result<SignedTreeHead, Failure> {
+    let trusted = parse_public_key(public_key)?;
+    let text =
+        fs::read_to_string(path).map_err(|e| Failure::error(format!("{}: {e}", path.display())))?;
+    let head: SignedTreeHead = serde_json::from_str(&text)
+        .map_err(|e| Failure::error(format!("{}: not a signed head: {e}", path.display())))?;
+    head.verify(&trusted)
+        .map_err(|_| Failure::verify("the saved head is not signed by that key"))?;
+    Ok(head)
+}
+
+async fn audit_verify(args: &LogArgs, saved: Option<(&Path, &str)>) -> Outcome {
+    let saved = saved
+        .map(|(path, public_key)| read_head(path, public_key))
+        .transpose()?;
     let log = open_log(args).await?;
     let head = log.tree_head().await;
     let entries = log.entries().await;
+    if let Some(saved) = &saved {
+        let mut tree = MerkleLog::new();
+        for entry in &entries {
+            tree.append_leaf_hash(Kernel::audit_leaf_hash(entry));
+        }
+        let root = tree.root_at(saved.head.size).map_err(|_| {
+            Failure::verify(format!(
+                "the log has {} entries, but the saved head covers {}: entries were removed",
+                tree.size(),
+                saved.head.size
+            ))
+        })?;
+        if root != saved.head.root {
+            return Err(Failure::verify(format!(
+                "the log's first {} entries are not the ones the saved head covers",
+                saved.head.size
+            )));
+        }
+    }
     let decisions = entries.iter().filter(|e| e.outcome.is_none()).count();
     let allowed = entries
         .iter()
@@ -422,6 +474,8 @@ async fn audit_verify(args: &LogArgs) -> Outcome {
         "allowed": allowed,
         "refused": decisions - allowed,
         "outcomes": entries.len() - decisions,
+        // How many entries a saved head vouched for, if one was given.
+        "covered_by_head": saved.map(|saved| saved.head.size),
     }))?;
     Ok(0)
 }

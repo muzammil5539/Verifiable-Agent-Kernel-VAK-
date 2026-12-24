@@ -378,7 +378,7 @@ let config = KernelConfig::builder()
     .max_execution_time(Duration::from_secs(60))
     .security(SecurityConfig {
         enable_sandboxing: true,
-        require_signed_requests: true,
+        require_signed_requests: false, // not checked yet: `true` is refused
         allowed_tools: vec!["calculator".into(), "echo".into()],
         blocked_tools: vec!["shell".into()],
         enable_rate_limiting: true,
@@ -424,7 +424,7 @@ config.validate()?;
 | Struct | Key Fields |
 |--------|------------|
 | `SecurityConfig` | `enable_sandboxing`, `require_signed_requests`, `allowed_tools`, `blocked_tools`, `enable_rate_limiting`, `max_requests_per_minute` |
-| `AuditConfig` | `enabled`, `log_level`, `log_path`, `format`, `include_bodies`, `max_log_size_bytes`, `retention_count` (the last two don't apply to the kernel's log, which is never rotated) |
+| `AuditConfig` | `enabled`, `log_level`, `log_path`, `format`, `include_bodies`, `max_log_size_bytes`, `retention_count` (the kernel's log is never rotated, so changing the last two from their defaults is refused) |
 | `PolicyConfig` | `enabled`, `default_decision`, `policy_paths`, `format` (`yaml` or `cedar`), `cedar_schema`, `enable_caching`, `cache_ttl_seconds`, `min_assurance` (tool pattern to `Assurance`, ADR 0013), `labels` (`LabelConfig`: `enabled`, `sources`, `external`; ADR 0014), `constitution` (ADR 0018), `datalog`, `argument_limits` (a path; ADR 0025), `quorum` (a path; feature `swarm`, ADR 0026) and `prompt_injection` (`PromptInjectionSettings`: `risk_threshold`, `block_threshold`, `allowlist_patterns`, `custom_patterns`, `max_input_length`; feature `reasoner`, ADR 0021) |
 | `ResourceConfig` | `max_memory_mb`, `max_cpu_time_ms`, `max_connections`, `max_request_size_bytes`, `max_response_size_bytes` |
 

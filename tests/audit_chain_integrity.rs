@@ -10,6 +10,8 @@
 //! 3. `Kernel::execute` never called `with_previous()` at all, and returned
 //!    before logging denials.
 
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 use vak::kernel::types::{AgentId, AuditEntry, PolicyDecision, SessionId, ToolRequest};
 use vak::kernel::{Kernel, KernelConfig};
 
@@ -133,4 +135,40 @@ async fn denied_requests_are_audited() {
         "a denial is exactly the event an auditor needs; it must be logged"
     );
     assert!(matches!(log[0].decision, PolicyDecision::Deny { .. }));
+}
+
+#[tokio::test]
+async fn every_entry_says_which_call_it_was() {
+    let kernel = Kernel::new(KernelConfig::default()).await.unwrap();
+    let agent = AgentId::new();
+    let session = SessionId::new();
+
+    let ran = ToolRequest::new("echo", serde_json::json!({"msg": "hi", "n": 1}));
+    let refused = ToolRequest::new("exfiltrate_secrets", serde_json::json!({"msg": "bye"}));
+    kernel.execute(&agent, &session, ran.clone()).await.unwrap();
+    kernel
+        .execute(&agent, &session, refused.clone())
+        .await
+        .unwrap_err();
+
+    // The digest is of the canonical JSON: sorted keys, no spaces.
+    let digest = |text: &str| format!("{:x}", Sha256::digest(text.as_bytes()));
+    let log = kernel.get_audit_log().await;
+    let calls: Vec<(Uuid, String)> = log
+        .iter()
+        .map(|entry| {
+            let call = entry.call.as_ref().expect("a tool call's entry names it");
+            (call.request_id, call.arguments_sha256.clone())
+        })
+        .collect();
+    let ran = (ran.request_id, digest(r#"{"msg":"hi","n":1}"#));
+    let refused = (refused.request_id, digest(r#"{"msg":"bye"}"#));
+    assert_eq!(calls, [ran.clone(), ran, refused]);
+
+    // The record is covered by the entry's hash.
+    let mut forged = log[0].clone();
+    forged.call = log[2].call.clone();
+    assert!(!forged.verify_integrity());
+    forged.call = None;
+    assert!(!forged.verify_integrity());
 }
