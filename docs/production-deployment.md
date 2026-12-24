@@ -13,7 +13,7 @@ Whichever you pick, the same `KernelConfig` decides what is allowed and where th
 ## Before production
 
 - **Policy.** The default decision is deny. Allow what your agents need with policy files listed in `policy.policy_paths` (YAML rules, or Cedar with `policy.format: cedar`), or with `security.allowed_tools`. Check a decision without running anything with `vak check`.
-- **A durable audit log.** Set `audit.log_path`. Without it the log is in memory and lost on exit. `audit.format` is `jsonl` (default) or `sqlite`. The kernel verifies an existing log when it opens it and refuses to start on one that doesn't verify.
+- **A durable audit log.** Set `audit.log_path`. Without it the log is in memory and lost on exit. `audit.format` is `jsonl` (default) or `sqlite`. The kernel verifies an existing log when it opens it and refuses to start on one that doesn't verify. A JSONL log has one writer: the kernel locks the file, and a second process pointed at the same `audit.log_path` refuses to start. Give each process its own. (A SQLite log detects a second writer instead: it refuses further calls from whichever writes second.)
 - **A stable audit key.** Without one, the key that signs tree heads is new on every start, so nobody can check receipts against a key they already trust. Make one with `vak keygen audit.key`, keep the secret file private, and publish the public key it prints. Pass it with `--key` (CLI) or `KernelBuilder::with_audit_signing_key` (Rust).
 - **Signed skills.** The kernel loads only WASM skills signed by a key in `security.trusted_skill_keys`.
 - **Registered agents**, if anonymous agents shouldn't act: register them and set `security.require_registered_agents: true`. This is for the Rust and Python APIs; the `vak` command registers no agents, so it would refuse every call.
@@ -58,7 +58,7 @@ Install the binary ([Installation](installation.md)), then point your MCP client
 
 The client starts one `vak mcp` process per session and talks to it over stdin and stdout. Every `execute_skill` call goes through `Kernel::execute`, so it is decided by policy and recorded before it runs.
 
-The process acts for the agent named by `--agent` (default `anonymous`). `--agent` is on `main` and ships in the next release; in 0.4.0 each call names its own agent, so leave the flag out. Tool calls can't choose another agent: a call that sends a different `agent_id` is refused before policy sees it, so a client can't rename itself to get a fresh budget or drop its label. Give each client its own `--agent`.
+The process acts for the agent named by `--agent` (default `anonymous`). `--agent` is on `main` and ships in the next release; in 0.4.0 each call names its own agent, so leave the flag out. Tool calls can't choose another agent: a call that sends a different `agent_id` is refused before policy sees it, so a client can't rename itself to get a fresh budget or drop its label. Give each client its own `--agent`. With a durable log, give each process its own config file and `audit.log_path` too: a JSONL log is locked by the process writing it.
 
 ## Docker
 
@@ -87,7 +87,7 @@ vak receipt verify receipt.json --log /var/lib/vak/audit.jsonl --public-key "$(c
 
 ## Backup and recovery
 
-The audit log is the data to keep. A JSONL log is one file you can copy while the kernel runs: entries are only ever appended. Copy a SQLite log with `sqlite3 audit.db ".backup backup.db"`. After restoring, run `vak audit verify` before starting the kernel on it.
+The audit log is the data to keep. A JSONL log is one file: entries are only ever appended, so on Linux and macOS you can copy it, or run `vak audit verify` on it, while the kernel runs. On Windows the writer's lock blocks other readers, so stop the kernel first. Copy a SQLite log with `sqlite3 audit.db ".backup backup.db"`. After restoring, run `vak audit verify` before starting the kernel on it.
 
 Back up the audit secret key separately, and keep it as private as any signing key. Losing it doesn't lose the log, but heads signed afterwards come from a new key that verifiers must be told about.
 

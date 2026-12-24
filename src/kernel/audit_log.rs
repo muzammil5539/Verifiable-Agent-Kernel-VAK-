@@ -15,6 +15,8 @@
 //! hold when they open and refuse a log that doesn't verify.
 
 use std::fmt;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -236,12 +238,24 @@ impl AuditLog for MemoryAuditLog {
 ///   Merkle tree. A file that doesn't verify is refused rather than repaired,
 ///   including a torn last line left by a crash mid-write: an operator
 ///   decides what to do with it, not the kernel.
+/// - [`FileAuditLog::open`] takes an exclusive lock on the file and holds it
+///   until the log is dropped, so a second writer (another process, or
+///   another kernel in this one) is refused instead of interleaving entries.
+///   [`FileAuditLog::open_read_only`] takes no lock, for inspecting a log
+///   that is in use.
 /// - After a failed write the file may end in a partial line, so the log
 ///   refuses every further append until it is reopened (which then reports
 ///   the damage).
 pub struct FileAuditLog {
     path: PathBuf,
     inner: Arc<RwLock<FileInner>>,
+}
+
+/// What a [`FileAuditLog`] was opened to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Write,
+    Read,
 }
 
 struct FileInner {
@@ -260,44 +274,80 @@ impl fmt::Debug for FileAuditLog {
 }
 
 impl FileAuditLog {
-    /// Opens the log at `path`, creating it (and its parent directories) if
-    /// it doesn't exist, and verifying it if it does.
+    /// Opens the log at `path` for writing, creating it (and its parent
+    /// directories) if it doesn't exist, and verifying it if it does.
     ///
     /// # Errors
     ///
-    /// [`AuditLogError::Io`] if the file can't be read or opened, and
+    /// [`AuditLogError::Io`] if the file can't be opened, locked or read,
+    /// which includes another writer holding it, and
     /// [`AuditLogError::Corrupt`] if an entry doesn't parse, the hash chain
     /// is broken, or the last line is incomplete.
     pub async fn open(path: impl AsRef<Path>) -> Result<Self, AuditLogError> {
-        let path = path.as_ref().to_path_buf();
-        let io = |e: std::io::Error| AuditLogError::Io(format!("{}: {e}", path.display()));
+        Self::open_as(path.as_ref().to_path_buf(), Access::Write).await
+    }
 
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            tokio::fs::create_dir_all(parent).await.map_err(io)?;
-        }
+    /// Opens an existing log to verify and read it, without locking or
+    /// changing it. Appends to the returned log are refused.
+    ///
+    /// # Errors
+    ///
+    /// As [`FileAuditLog::open`], and [`AuditLogError::Io`] if there is no
+    /// file at `path`. A log read while a writer is part-way through a line
+    /// reports [`AuditLogError::Corrupt`]; read it again.
+    pub async fn open_read_only(path: impl AsRef<Path>) -> Result<Self, AuditLogError> {
+        Self::open_as(path.as_ref().to_path_buf(), Access::Read).await
+    }
 
-        let existing = match tokio::fs::read_to_string(&path).await {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(io(e)),
-        };
-        let trail = Self::replay(&existing)?;
-
-        let file = tokio::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
+    async fn open_as(path: PathBuf, access: Access) -> Result<Self, AuditLogError> {
+        let at = path.clone();
+        let (file, trail) = tokio::task::spawn_blocking(move || Self::open_blocking(&at, access))
             .await
-            .map_err(io)?;
-
+            .map_err(|e| AuditLogError::Io(format!("{}: {e}", path.display())))??;
+        let failed = match access {
+            Access::Write => None,
+            Access::Read => Some("opened read-only".to_string()),
+        };
         Ok(Self {
             path,
             inner: Arc::new(RwLock::new(FileInner {
-                file,
+                file: tokio::fs::File::from_std(file),
                 trail,
-                failed: None,
+                failed,
             })),
         })
+    }
+
+    fn open_blocking(path: &Path, access: Access) -> Result<(File, Trail), AuditLogError> {
+        let io = |e: std::io::Error| AuditLogError::Io(format!("{}: {e}", path.display()));
+
+        let mut options = OpenOptions::new();
+        options.read(true);
+        if access == Access::Write {
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent).map_err(io)?;
+            }
+            options.create(true).append(true);
+        }
+        let mut file = options.open(path).map_err(io)?;
+
+        // Lock before reading, so the entries replayed here are still the
+        // tail when the first append links to them.
+        if access == Access::Write {
+            file.try_lock().map_err(|e| match e {
+                TryLockError::WouldBlock => AuditLogError::Io(format!(
+                    "{} is already open for writing by another kernel; \
+                     give each one its own audit log",
+                    path.display()
+                )),
+                TryLockError::Error(e) => io(e),
+            })?;
+        }
+
+        let mut existing = String::new();
+        file.read_to_string(&mut existing).map_err(io)?;
+        let trail = Self::replay(&existing)?;
+        Ok((file, trail))
     }
 
     /// The file this log writes to.
@@ -831,6 +881,38 @@ mod tests {
             FileAuditLog::open(dir.path()).await,
             Err(AuditLogError::Io(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn test_file_log_refuses_a_second_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        let first = FileAuditLog::open(&path).await.unwrap();
+        first.append(entry("a")).await.unwrap();
+
+        let error = FileAuditLog::open(&path).await.unwrap_err();
+        assert!(error.to_string().contains("already open"), "{error}");
+
+        // Reading a log in use is fine; writing through that handle is not.
+        let reader = FileAuditLog::open_read_only(&path).await.unwrap();
+        assert_eq!(reader.tree_head().await, first.tree_head().await);
+        assert!(reader.append(entry("intruder")).await.is_err());
+
+        assert_eq!(first.append(entry("b")).await.unwrap(), 1);
+        drop(first);
+        let reopened = FileAuditLog::open(&path).await.unwrap();
+        assert_eq!(reopened.entries().await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_file_log_read_only_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("audit.jsonl");
+        assert!(matches!(
+            FileAuditLog::open_read_only(&path).await,
+            Err(AuditLogError::Io(_))
+        ));
+        assert!(!dir.path().join("nested").exists());
     }
 
     #[tokio::test]

@@ -108,7 +108,7 @@ enum Command {
         key: Option<PathBuf>,
         /// The agent every call from this client runs as: a UUID, or a name
         /// mapped to a fixed UUID. Calls can't choose another, so start one
-        /// `vak mcp` per agent.
+        /// `vak mcp` per agent, each with its own `audit.log_path`.
         #[arg(long, default_value = "anonymous")]
         agent: String,
     },
@@ -394,7 +394,8 @@ async fn open_log(args: &LogArgs) -> Result<Arc<dyn AuditLog>, Failure> {
                 _ => LogFormat::Jsonl,
             });
     let opened: Result<Arc<dyn AuditLog>, _> = match format {
-        LogFormat::Jsonl => FileAuditLog::open(&args.path)
+        // Read-only: the log may belong to a running server.
+        LogFormat::Jsonl => FileAuditLog::open_read_only(&args.path)
             .await
             .map(|log| Arc::new(log) as Arc<dyn AuditLog>),
         LogFormat::Sqlite => SqliteAuditLog::open(&args.path)
