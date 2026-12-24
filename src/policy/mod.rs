@@ -93,6 +93,7 @@ pub enum ConditionOperator {
 
 /// A condition that must be satisfied for a rule to match
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyCondition {
     /// The attribute name to check
     pub attribute: String,
@@ -103,7 +104,11 @@ pub struct PolicyCondition {
 }
 
 /// A single policy rule
+///
+/// An unknown key is an error: a misspelt `conditions` would otherwise turn an
+/// allow rule into an unconditional one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyRule {
     /// Unique identifier for this rule
     pub id: String,
@@ -646,7 +651,7 @@ impl PolicyEngine {
                 && self.matches_pattern(&rule.action_pattern, action)
             {
                 // Evaluate conditions with proper error handling
-                match self.evaluate_conditions_safe(&rule.conditions, context) {
+                match self.evaluate_conditions_safe(rule, context) {
                     Ok(true) => {
                         decision = PolicyDecision {
                             allowed: rule.effect == PolicyEffect::Allow,
@@ -671,8 +676,9 @@ impl PolicyEngine {
                             ),
                             evaluation_errors: errors,
                         };
-                        // Don't break - continue checking other rules for better error reporting
-                        // but keep the denial decision
+                        // Stop here: a later allow rule must not override
+                        // a rule that couldn't be checked.
+                        break;
                     }
                 }
             }
@@ -700,68 +706,52 @@ impl PolicyEngine {
         Ok(decision)
     }
 
-    /// Check if a pattern matches a value (supports wildcards)
+    /// Check if a pattern matches a value: `*` stands for any run of
+    /// characters, wherever it is.
     fn matches_pattern(&self, pattern: &str, value: &str) -> bool {
-        if pattern == "*" {
-            return true;
-        }
-        if let Some(prefix) = pattern.strip_suffix('*') {
-            return value.starts_with(prefix);
-        }
-        if let Some(suffix) = pattern.strip_prefix('*') {
-            return value.ends_with(suffix);
-        }
-        pattern == value
+        enforcer::rule_pattern_matches(pattern, value)
     }
 
-    /// Evaluate all conditions against context with proper error propagation
-    /// Returns Ok(true) if all conditions match, Ok(false) if any don't match,
-    /// or Err with list of errors if evaluation fails
+    /// Evaluate a rule's conditions.
+    ///
+    /// Returns `Ok(true)` if all hold and `Ok(false)` if any is false. A
+    /// condition that can't be checked (wrong type) is an error. A missing
+    /// attribute is an error for a deny rule, so the rule isn't skipped, and
+    /// leaves an allow rule unmatched.
     fn evaluate_conditions_safe(
         &self,
-        conditions: &[PolicyCondition],
+        rule: &PolicyRule,
         context: &PolicyContext,
     ) -> Result<bool, Vec<String>> {
         let mut errors = Vec::new();
+        let mut missing = Vec::new();
 
-        for condition in conditions {
-            match self.evaluate_condition_safe(condition, context) {
-                Ok(true) => continue,
-                Ok(false) => return Ok(false),
-                Err(e) => errors.push(e),
+        for condition in &rule.conditions {
+            let actual = self.resolve_attribute(&condition.attribute, context);
+            match check_condition(condition, actual.as_ref()) {
+                ConditionCheck::Holds(true) => {}
+                ConditionCheck::Holds(false) => return Ok(false),
+                ConditionCheck::Missing => missing.push(format!(
+                    "Attribute '{}' is missing, so the rule can't be checked",
+                    condition.attribute
+                )),
+                ConditionCheck::Unusable(e) => errors.push(format!(
+                    "Failed to compare attribute '{}': {}",
+                    condition.attribute, e
+                )),
             }
         }
 
+        let allows = rule.effect == PolicyEffect::Allow;
+        if allows && errors.is_empty() {
+            return Ok(missing.is_empty());
+        }
+
+        errors.append(&mut missing);
         if errors.is_empty() {
             Ok(true)
         } else {
             Err(errors)
-        }
-    }
-
-    /// Evaluate a single condition with proper error handling
-    fn evaluate_condition_safe(
-        &self,
-        condition: &PolicyCondition,
-        context: &PolicyContext,
-    ) -> Result<bool, String> {
-        let attr_value = self.resolve_attribute(&condition.attribute, context);
-
-        match attr_value {
-            Some(value) => {
-                match self.compare_values_safe(&condition.operator, &value, &condition.value) {
-                    Ok(result) => Ok(result),
-                    Err(e) => Err(format!(
-                        "Failed to compare attribute '{}': {}",
-                        condition.attribute, e
-                    )),
-                }
-            }
-            None => {
-                // Missing attribute is a soft failure - condition doesn't match
-                // but it's not an error (could be optional attribute)
-                Ok(false)
-            }
         }
     }
 
@@ -785,61 +775,75 @@ impl PolicyEngine {
             _ => context.attributes.get(attribute).cloned(),
         }
     }
+}
 
-    /// Compare values using the specified operator with proper error handling
-    fn compare_values_safe(
-        &self,
-        operator: &ConditionOperator,
-        actual: &serde_json::Value,
-        expected: &serde_json::Value,
-    ) -> Result<bool, String> {
-        match operator {
-            ConditionOperator::Equals => Ok(actual == expected),
-            ConditionOperator::NotEquals => Ok(actual != expected),
-            ConditionOperator::Contains => match (actual.as_str(), expected.as_str()) {
-                (Some(haystack), Some(needle)) => Ok(haystack.contains(needle)),
-                (None, _) => Err("Actual value is not a string for Contains operator".to_string()),
-                (_, None) => {
-                    Err("Expected value is not a string for Contains operator".to_string())
-                }
-            },
-            ConditionOperator::StartsWith => match (actual.as_str(), expected.as_str()) {
-                (Some(s), Some(prefix)) => Ok(s.starts_with(prefix)),
-                (None, _) => {
-                    Err("Actual value is not a string for StartsWith operator".to_string())
-                }
-                (_, None) => {
-                    Err("Expected value is not a string for StartsWith operator".to_string())
-                }
-            },
-            ConditionOperator::EndsWith => match (actual.as_str(), expected.as_str()) {
-                (Some(s), Some(suffix)) => Ok(s.ends_with(suffix)),
-                (None, _) => Err("Actual value is not a string for EndsWith operator".to_string()),
-                (_, None) => {
-                    Err("Expected value is not a string for EndsWith operator".to_string())
-                }
-            },
-            ConditionOperator::GreaterThan => match (actual.as_f64(), expected.as_f64()) {
-                (Some(a), Some(b)) => Ok(a > b),
-                (None, _) => {
-                    Err("Actual value is not a number for GreaterThan operator".to_string())
-                }
-                (_, None) => {
-                    Err("Expected value is not a number for GreaterThan operator".to_string())
-                }
-            },
-            ConditionOperator::LessThan => match (actual.as_f64(), expected.as_f64()) {
-                (Some(a), Some(b)) => Ok(a < b),
-                (None, _) => Err("Actual value is not a number for LessThan operator".to_string()),
-                (_, None) => {
-                    Err("Expected value is not a number for LessThan operator".to_string())
-                }
-            },
-            ConditionOperator::In => match expected.as_array() {
-                Some(arr) => Ok(arr.contains(actual)),
-                None => Err("Expected value is not an array for In operator".to_string()),
-            },
+/// Whether a condition holds for the value found, if any.
+pub(crate) enum ConditionCheck {
+    /// The condition could be checked
+    Holds(bool),
+    /// The attribute isn't there
+    Missing,
+    /// The values can't be compared with this operator
+    Unusable(String),
+}
+
+/// Check one condition. Both policy engines in this module use this, so a
+/// condition that can't be checked is never read as a plain "no".
+pub(crate) fn check_condition(
+    condition: &PolicyCondition,
+    actual: Option<&serde_json::Value>,
+) -> ConditionCheck {
+    let Some(actual) = actual else {
+        return ConditionCheck::Missing;
+    };
+    match compare_values(&condition.operator, actual, &condition.value) {
+        Ok(holds) => ConditionCheck::Holds(holds),
+        Err(e) => ConditionCheck::Unusable(e),
+    }
+}
+
+/// Compare values using the specified operator
+fn compare_values(
+    operator: &ConditionOperator,
+    actual: &serde_json::Value,
+    expected: &serde_json::Value,
+) -> Result<bool, String> {
+    let strings = |name: &str| match (actual.as_str(), expected.as_str()) {
+        (Some(a), Some(e)) => Ok((a, e)),
+        (None, _) => Err(format!("Actual value is not a string for {name} operator")),
+        (_, None) => Err(format!(
+            "Expected value is not a string for {name} operator"
+        )),
+    };
+    let numbers = |name: &str| match (actual.as_f64(), expected.as_f64()) {
+        (Some(a), Some(e)) => Ok((a, e)),
+        (None, _) => Err(format!("Actual value is not a number for {name} operator")),
+        (_, None) => Err(format!(
+            "Expected value is not a number for {name} operator"
+        )),
+    };
+    // `"true"` is not `true`. Comparing across types would quietly answer "no".
+    let same_kind = |other: &serde_json::Value| {
+        other.is_null() || std::mem::discriminant(actual) == std::mem::discriminant(other)
+    };
+
+    match operator {
+        ConditionOperator::Equals | ConditionOperator::NotEquals if !same_kind(expected) => {
+            Err("Values have different types".to_string())
         }
+        ConditionOperator::Equals => Ok(actual == expected),
+        ConditionOperator::NotEquals => Ok(actual != expected),
+        ConditionOperator::Contains => strings("Contains").map(|(a, e)| a.contains(e)),
+        ConditionOperator::StartsWith => strings("StartsWith").map(|(a, e)| a.starts_with(e)),
+        ConditionOperator::EndsWith => strings("EndsWith").map(|(a, e)| a.ends_with(e)),
+        ConditionOperator::GreaterThan => numbers("GreaterThan").map(|(a, e)| a > e),
+        ConditionOperator::LessThan => numbers("LessThan").map(|(a, e)| a < e),
+        ConditionOperator::In => match expected.as_array() {
+            Some(list) if list.contains(actual) => Ok(true),
+            Some(list) if list.is_empty() || list.iter().any(same_kind) => Ok(false),
+            Some(_) => Err("Values have different types".to_string()),
+            None => Err("Expected value is not an array for In operator".to_string()),
+        },
     }
 }
 
@@ -1020,6 +1024,74 @@ mod tests {
         // Should be denied due to condition evaluation error (deny on error)
         assert!(!decision.allowed);
         assert!(!decision.evaluation_errors.is_empty());
+    }
+
+    fn rule(
+        id: &str,
+        effect: PolicyEffect,
+        resource: &str,
+        condition: Option<(&str, serde_json::Value)>,
+        priority: i32,
+    ) -> PolicyRule {
+        PolicyRule {
+            id: id.to_string(),
+            effect,
+            resource_pattern: resource.to_string(),
+            action_pattern: "*".to_string(),
+            conditions: condition
+                .into_iter()
+                .map(|(attribute, value)| PolicyCondition {
+                    attribute: attribute.to_string(),
+                    operator: ConditionOperator::Equals,
+                    value,
+                })
+                .collect(),
+            priority,
+            description: None,
+        }
+    }
+
+    #[test]
+    fn a_later_allow_does_not_override_a_deny_rule_that_cannot_be_checked() {
+        // Missing attribute, and a string where the rule has a boolean.
+        for attribute in ["attr.not_there", "attr.clearance"] {
+            let mut engine = PolicyEngine::new_unlimited();
+            engine.add_rule(rule(
+                "block",
+                PolicyEffect::Deny,
+                "*",
+                Some((attribute, serde_json::json!(true))),
+                10,
+            ));
+            engine.add_rule(rule("open", PolicyEffect::Allow, "*", None, 1));
+
+            let decision = engine.evaluate("anything", "read", &test_context());
+            assert!(!decision.allowed, "{attribute}");
+            assert_eq!(decision.matched_rule.as_deref(), Some("block"));
+        }
+    }
+
+    #[test]
+    fn a_deny_pattern_with_a_wildcard_in_the_middle_matches() {
+        let mut engine = PolicyEngine::new_unlimited();
+        engine.add_rule(rule(
+            "block",
+            PolicyEffect::Deny,
+            "/home/*/.ssh/*",
+            None,
+            10,
+        ));
+        engine.add_rule(rule("open", PolicyEffect::Allow, "*", None, 1));
+
+        let ctx = test_context();
+        assert!(!engine.evaluate("/home/a/.ssh/id_rsa", "read", &ctx).allowed);
+        assert!(engine.evaluate("/home/a/notes", "read", &ctx).allowed);
+    }
+
+    #[test]
+    fn a_misspelt_rule_key_is_refused() {
+        let yaml = "rules:\n  - id: a\n    effect: allow\n    resource_pattern: \"*\"\n    action_pattern: \"*\"\n    condtions: []\n";
+        assert!(serde_saphyr::from_str::<PolicyConfig>(yaml).is_err());
     }
 
     #[test]

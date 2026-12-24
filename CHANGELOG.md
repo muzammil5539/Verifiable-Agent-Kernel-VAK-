@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Breaking:** the older `PolicyEngine` and `HotReloadablePolicyEngine` now fail closed. A rule that can't be checked no longer lets a later allow through: a comparison across types, or a missing attribute in a deny rule, denies. `*` matches anywhere in a pattern, unknown rule keys are errors, and one broken file in a hot-reload directory fails the load (a reload keeps the current rules) instead of being skipped.
 - A `FORBIDDEN` argument limit could be walked around with a list, a path containing `..`, or another spelling such as `//etc/shadow`. Every item of a list is now checked, `..` paths are refused, and pattern characters such as `(` are read literally. `EQUALS`, `IN` and their negations refuse a value of another kind, so `["rm"]` no longer passes `NOT_IN [rm]`.
 - Failures were reported as successes, with a signed receipt. A WASM skill whose output has a `success` field that isn't `true` now fails the call and is recorded as failed. So do a calculator or `summarize` result too large for a number, and a `filter` with an unknown `predicate`, which used to return every value.
 - A small request could exhaust memory: the safety engine built every parent of every parent of a path, so a skill id of a few kilobytes took gigabytes, before policy, rate limits or the audit log saw it. The engine now refuses a target over 4,096 bytes or 128 path components, and a plan over 256 steps or 256 KiB of targets (`RULE_000_INPUT_LIMIT`).

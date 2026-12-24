@@ -1376,7 +1376,7 @@ pub fn forbid_rule(
 /// Matching for a rule's `principal`, `action` and `resource`: `*` stands for
 /// any run of characters, wherever it is, so `Tool::"calc*"` and
 /// `File::"*.ssh/*"` work as written.
-fn rule_pattern_matches(pattern: &str, value: &str) -> bool {
+pub(crate) fn rule_pattern_matches(pattern: &str, value: &str) -> bool {
     let Some((head, rest)) = pattern.split_once('*') else {
         return pattern == value;
     };

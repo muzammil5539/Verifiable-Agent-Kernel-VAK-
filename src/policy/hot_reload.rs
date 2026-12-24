@@ -32,7 +32,8 @@ use thiserror::Error;
 use tokio::sync::{mpsc, RwLock};
 use tracing::{debug, error, info, warn};
 
-use crate::policy::{ConditionOperator, PolicyCondition, PolicyEffect, PolicyRule};
+use crate::policy::enforcer::rule_pattern_matches;
+use crate::policy::{check_condition, ConditionCheck, PolicyEffect, PolicyRule};
 
 // Error Types
 
@@ -387,33 +388,19 @@ impl HotReloadablePolicyEngine {
     }
 
     fn matches_policy(policy: &PolicyRule, action: &str, resource: &str) -> bool {
-        let action_pattern = &policy.action_pattern;
-        let resource_pattern = &policy.resource_pattern;
-
-        let action_match = action_pattern == "*"
-            || action_pattern == action
-            || (action_pattern.ends_with('*')
-                && action.starts_with(&action_pattern[..action_pattern.len() - 1]));
-
-        let resource_match = resource_pattern == "*"
-            || resource_pattern == resource
-            || (resource_pattern.ends_with('*')
-                && resource.starts_with(&resource_pattern[..resource_pattern.len() - 1]));
-
-        action_match && resource_match
+        rule_pattern_matches(&policy.action_pattern, action)
+            && rule_pattern_matches(&policy.resource_pattern, resource)
     }
 
+    /// Whether a rule's conditions hold (AND). A condition that can't be
+    /// checked keeps a deny rule in force and leaves an allow rule unmatched.
     fn evaluate_conditions(
         policy: &PolicyRule,
         agent_id: &str,
         context: &serde_json::Value,
     ) -> bool {
-        // If no conditions, policy matches
-        if policy.conditions.is_empty() {
-            return true;
-        }
+        let mut unknown = false;
 
-        // Evaluate all conditions (AND logic)
         for condition in &policy.conditions {
             let field_value = if condition.attribute == "agent_id" {
                 Some(serde_json::Value::String(agent_id.to_string()))
@@ -421,72 +408,14 @@ impl HotReloadablePolicyEngine {
                 context.get(&condition.attribute).cloned()
             };
 
-            if let Some(value) = field_value {
-                if !Self::evaluate_condition(condition, &value) {
-                    return false;
-                }
-            } else {
-                // Field not present, condition fails
-                return false;
+            match check_condition(condition, field_value.as_ref()) {
+                ConditionCheck::Holds(true) => {}
+                ConditionCheck::Holds(false) => return false,
+                ConditionCheck::Missing | ConditionCheck::Unusable(_) => unknown = true,
             }
         }
 
-        true
-    }
-
-    /// Evaluate a single condition against a value
-    fn evaluate_condition(condition: &PolicyCondition, value: &serde_json::Value) -> bool {
-        match condition.operator {
-            ConditionOperator::Equals => value == &condition.value,
-            ConditionOperator::NotEquals => value != &condition.value,
-            ConditionOperator::Contains => {
-                if let (Some(val_str), Some(cond_str)) = (value.as_str(), condition.value.as_str())
-                {
-                    val_str.contains(cond_str)
-                } else {
-                    false
-                }
-            }
-            ConditionOperator::StartsWith => {
-                if let (Some(val_str), Some(cond_str)) = (value.as_str(), condition.value.as_str())
-                {
-                    val_str.starts_with(cond_str)
-                } else {
-                    false
-                }
-            }
-            ConditionOperator::EndsWith => {
-                if let (Some(val_str), Some(cond_str)) = (value.as_str(), condition.value.as_str())
-                {
-                    val_str.ends_with(cond_str)
-                } else {
-                    false
-                }
-            }
-            ConditionOperator::GreaterThan => {
-                if let (Some(val_num), Some(cond_num)) = (value.as_f64(), condition.value.as_f64())
-                {
-                    val_num > cond_num
-                } else {
-                    false
-                }
-            }
-            ConditionOperator::LessThan => {
-                if let (Some(val_num), Some(cond_num)) = (value.as_f64(), condition.value.as_f64())
-                {
-                    val_num < cond_num
-                } else {
-                    false
-                }
-            }
-            ConditionOperator::In => {
-                if let Some(arr) = condition.value.as_array() {
-                    arr.contains(value)
-                } else {
-                    false
-                }
-            }
-        }
+        !unknown || policy.effect == PolicyEffect::Deny
     }
 
     /// Reload policies from disk
@@ -495,13 +424,22 @@ impl HotReloadablePolicyEngine {
 
         info!(dir = ?self.config.policy_dir, "Reloading policies");
 
-        // Load new policies
-        let new_policies = Self::load_policies_from_dir(&self.config.policy_dir).await?;
-
-        // Validate if configured
-        if self.config.validate_before_load {
-            self.validate_policies(&new_policies)?;
-        }
+        // Load and validate. On failure the current policies stay in force.
+        let loaded = Self::load_policies_from_dir(&self.config.policy_dir)
+            .await
+            .and_then(|policies| {
+                if self.config.validate_before_load {
+                    self.validate_policies(&policies)?;
+                }
+                Ok(policies)
+            });
+        let new_policies = match loaded {
+            Ok(policies) => policies,
+            Err(e) => {
+                self.metrics.write().await.failed_reloads += 1;
+                return Err(e);
+            }
+        };
 
         // Create new version
         let current_snapshot = self.current.load();
@@ -612,7 +550,8 @@ impl HotReloadablePolicyEngine {
         Ok(())
     }
 
-    /// Load policies from a directory
+    /// Load policies from a directory. One broken file fails the whole load:
+    /// carrying on without it could drop a deny rule.
     async fn load_policies_from_dir(dir: &Path) -> HotReloadResult<Vec<PolicyRule>> {
         let mut policies = Vec::new();
 
@@ -637,6 +576,10 @@ impl HotReloadablePolicyEngine {
                         }
                         Err(e) => {
                             error!(path = ?path, error = %e, "Failed to load policy file");
+                            return Err(HotReloadError::LoadError(format!(
+                                "{}: {e}",
+                                path.display()
+                            )));
                         }
                     }
                 }
@@ -899,10 +842,9 @@ mod tests {
 
         let policy_content = r#"
 - id: "policy1"
-  effect: Deny
-  patterns:
-    actions: ["*"]
-    resources: ["*"]
+  effect: deny
+  action_pattern: "*"
+  resource_pattern: "*"
   conditions: []
   priority: 0
 "#;
@@ -958,6 +900,76 @@ mod tests {
         let result = HotReloadablePolicyEngine::new(config).await;
 
         assert!(result.is_err(), "Should fail due to duplicate policy IDs");
+    }
+
+    #[tokio::test]
+    async fn a_broken_policy_file_fails_the_load_and_keeps_the_old_rules() {
+        let temp_dir = TempDir::new().unwrap();
+        let good = temp_dir.path().join("a.yaml");
+        tokio::fs::write(
+            &good,
+            "- id: allow_all\n  effect: allow\n  action_pattern: \"*\"\n  resource_pattern: \"*\"\n",
+        )
+        .await
+        .unwrap();
+
+        let config = HotReloadConfig::new(temp_dir.path());
+        let engine = HotReloadablePolicyEngine::new(config.clone())
+            .await
+            .unwrap();
+
+        // A second file with a misspelt effect must not be skipped.
+        tokio::fs::write(
+            temp_dir.path().join("b.yaml"),
+            "- id: block\n  effect: denny\n  action_pattern: delete\n  resource_pattern: \"*\"\n",
+        )
+        .await
+        .unwrap();
+
+        assert!(engine.reload().await.is_err());
+        assert_eq!(engine.current_version(), 1);
+        assert_eq!(engine.get_metrics().await.failed_reloads, 1);
+        assert!(HotReloadablePolicyEngine::new(config).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_deny_rule_that_cannot_be_checked_still_denies() {
+        let temp_dir = TempDir::new().unwrap();
+        let rules = r#"
+- id: block
+  effect: deny
+  action_pattern: "*"
+  resource_pattern: "*.env"
+  conditions:
+    - attribute: trusted
+      operator: equals
+      value: false
+  priority: 10
+- id: open
+  effect: allow
+  action_pattern: "*"
+  resource_pattern: "*"
+"#;
+        tokio::fs::write(temp_dir.path().join("a.yaml"), rules)
+            .await
+            .unwrap();
+        let config = HotReloadConfig::new(temp_dir.path());
+        let engine = HotReloadablePolicyEngine::new(config).await.unwrap();
+
+        for context in [serde_json::json!({}), serde_json::json!({"trusted": "no"})] {
+            let decision = engine.evaluate("agent1", "read", "app/.env", &context);
+            assert!(
+                matches!(decision, HotReloadDecision::Deny { .. }),
+                "{context}"
+            );
+        }
+        let decision = engine.evaluate(
+            "agent1",
+            "read",
+            "app/.env",
+            &serde_json::json!({"trusted": true}),
+        );
+        assert!(matches!(decision, HotReloadDecision::Allow { .. }));
     }
 
     #[tokio::test]
