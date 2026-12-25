@@ -132,6 +132,16 @@ class PolicyConfig:
         cache_ttl_seconds: Not applied by the kernel (ADR 0011).
         hot_reload: Not applied by the kernel (ADR 0011).
         labels: Information-flow labels; see ``LabelConfig``.
+        format: The language of the files in ``policy_paths``: "yaml" (the
+            default) or "cedar".
+        cedar_schema: With ``format="cedar"``, the schema file to validate
+            against. None uses the kernel's own schema.
+        datalog: Run the built-in Datalog safety rules on each call
+            (``policy.datalog``).
+        argument_limits: A file of per-tool argument limits
+            (``policy.argument_limits``).
+        quorum: A file of voters and the tools that need their signed
+            approval (``policy.quorum``).
     """
     enabled: bool = True
     default_decision: str = "deny"
@@ -140,6 +150,11 @@ class PolicyConfig:
     cache_ttl_seconds: int = 300
     hot_reload: bool = False
     labels: LabelConfig = field(default_factory=LabelConfig)
+    format: str = "yaml"
+    cedar_schema: str | None = None
+    datalog: bool = False
+    argument_limits: str | None = None
+    quorum: str | None = None
 
 
 @dataclass

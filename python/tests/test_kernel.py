@@ -327,3 +327,30 @@ class TestRemovedMethods:
     )
     def test_is_not_on_the_kernel(self, name):
         assert not hasattr(VakKernel, name)
+
+
+def test_policy_settings_are_sent_only_when_set():
+    from vak.config import PolicyConfig
+    from vak.kernel import _kernel_settings
+
+    keys = {"policy_format", "cedar_schema", "datalog", "argument_limits", "quorum"}
+    assert not keys & _kernel_settings(KernelConfig()).keys()
+
+    settings = _kernel_settings(
+        KernelConfig(
+            policy=PolicyConfig(
+                format="cedar",
+                cedar_schema="schema.cedarschema",
+                datalog=True,
+                argument_limits="limits.yaml",
+                quorum="quorum.yaml",
+            )
+        )
+    )
+    assert {key: settings[key] for key in keys} == {
+        "policy_format": "cedar",
+        "cedar_schema": "schema.cedarschema",
+        "datalog": True,
+        "argument_limits": "limits.yaml",
+        "quorum": "quorum.yaml",
+    }

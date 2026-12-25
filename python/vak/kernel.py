@@ -95,6 +95,15 @@ def _kernel_settings(config: KernelConfig) -> dict[str, Any]:
         settings["tool_memory_limit_bytes"] = dict(security.tool_memory_limits)
     if config.audit.log_path:
         settings["audit_log_path"] = str(config.audit.log_path)
+    # Sent only when set, so an unchanged config sends what it always has.
+    if policy.format != "yaml":
+        settings["policy_format"] = policy.format
+    for key in ("cedar_schema", "argument_limits", "quorum"):
+        path = getattr(policy, key)
+        if path:
+            settings[key] = str(path)
+    if policy.datalog:
+        settings["datalog"] = True
     labels = policy.labels
     if labels.enabled or labels.sources or labels.external:
         settings["labels"] = {

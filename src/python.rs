@@ -678,6 +678,10 @@ impl PyKernel {
     /// - `timeout_ms` (the kernel's time limit), `skill_memory_mb`
     /// - `max_requests_per_minute`
     /// - `audit_log_path`
+    /// - `policy_format` ("yaml" or "cedar"), `cedar_schema` (a path)
+    /// - `datalog`: run the built-in Datalog rules (`policy.datalog`)
+    /// - `argument_limits`, `quorum`: paths, as `policy.argument_limits` and
+    ///   `policy.quorum`
     /// - `labels`: `policy.labels` (docs/adr/0014), a dict with `enabled`,
     ///   `sources` and `external` as the configuration file spells them
     ///
@@ -779,6 +783,25 @@ impl PyKernel {
                 }
                 "audit_log_path" => {
                     config.audit.log_path =
+                        Some(value.as_str().ok_or_else(|| bad(key, "a string"))?.into());
+                }
+                "policy_format" => {
+                    config.policy.format = serde_json::from_value(value.clone())
+                        .map_err(|_| bad(key, "\"yaml\" or \"cedar\""))?;
+                }
+                "cedar_schema" => {
+                    config.policy.cedar_schema =
+                        Some(value.as_str().ok_or_else(|| bad(key, "a string"))?.into());
+                }
+                "datalog" => {
+                    config.policy.datalog = value.as_bool().ok_or_else(|| bad(key, "a bool"))?;
+                }
+                "argument_limits" => {
+                    config.policy.argument_limits =
+                        Some(value.as_str().ok_or_else(|| bad(key, "a string"))?.into());
+                }
+                "quorum" => {
+                    config.policy.quorum =
                         Some(value.as_str().ok_or_else(|| bad(key, "a string"))?.into());
                 }
                 "labels" => {
