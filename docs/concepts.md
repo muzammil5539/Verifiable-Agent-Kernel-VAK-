@@ -81,8 +81,9 @@ escalate, abstain or pass, and each declares its strength: experimental,
 heuristic, checked or enforced. A guard can never turn a denial into an allow.
 
 `policy.min_assurance` can require that calls to a tool are passed by a guard
-of at least a given strength. The built-in guards (constitution, Datalog,
-prompt injection) only deny or abstain, so a floor needs a guard of your own
+of at least a given strength. The built-in constitution and prompt-injection
+guards only deny or abstain; the Datalog, argument-limits and quorum guards
+can also pass a call, so they, or a guard of your own, can meet a floor
 ([ADR 0013](adr/0013-guards-narrow-allowed-calls-and-policy-can-require-their-assurance.md)).
 
 ## The audit log

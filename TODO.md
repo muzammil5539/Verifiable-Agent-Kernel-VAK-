@@ -190,6 +190,8 @@ request path. In order of leverage:
       Datalog guard passes only what a permit covers. The Python
       SDK and `VakRuntime` build kernels with `Kernel::new`: they can turn the three
       built-in guards on from configuration (ADR 0021), but can't add their own.
+      (The published 0.5.0 wheel had only the constitution guard; the others
+      are in the wheel from 0.5.1.)
       Any floor in their config file therefore refuses every matching call.
 - [ ] **Information-flow labels, the rest of §4.4.** Slice 2d (ADR 0014) tracks
       labels and gives them to YAML policies and guards, and Cedar policies read
@@ -365,12 +367,11 @@ request path. In order of leverage:
       YAML parser written in safe Rust, which drops `unsafe-libyaml`
       (RUSTSEC-2024-0449) and its ignore.
 
-- [ ] **Wire `cargo test` and `cargo clippy --all-targets --all-features` into
-      a CI gate that actually blocks merges.** The integration-test build
-      break (P0-severity, now fixed) survived thirteen sprints of "complete"
-      status updates because nothing ran it. If CI already exists
-      (`.github/workflows/ci.yml` is referenced in prior notes), verify it
-      is *required* for merge, not merely present.
+- [x] **Wire `cargo test` and `cargo clippy --all-targets --all-features` into
+      a CI gate that actually blocks merges.** `main` has branch protection:
+      a pull request merges only when the required checks pass (Rust stable and
+      1.97, Python 3.12, Clippy, cargo-audit, cargo-deny) and the branch is up
+      to date.
 - [x] **Coverage slice: reach the 80% line floor.** Line coverage is 83.18%
       (42,881 of 51,551 lines, measured at `0e62907`), over the floor, which
       stays at 80%; the Code Coverage job runs under cargo-llvm-cov (ADR 0012).
