@@ -6,7 +6,8 @@
 //! # Supported Backends
 //!
 //! - **Environment**: Read secrets from environment variables (development)
-//! - **File**: Read secrets from encrypted files on disk
+//! - **File**: Read secrets from plain files on disk (encrypt the filesystem
+//!   yourself; the provider doesn't)
 //! - **Memory**: In-memory store for testing
 //!
 //! # Example
@@ -27,6 +28,7 @@
 
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::RwLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -72,8 +74,8 @@ pub type SecretsResult<T> = Result<T, SecretsError>;
 
 // Secret Types
 
-/// A retrieved secret value with metadata
-#[derive(Debug, Clone)]
+/// A retrieved secret value with metadata. Its `Debug` output hides the value.
+#[derive(Clone)]
 pub struct Secret {
     /// The secret value
     value: String,
@@ -87,6 +89,28 @@ pub struct Secret {
     pub version: u32,
     /// Source provider
     pub source: String,
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Destructured, so a new field has to be handled here.
+        let Self {
+            value: _,
+            key,
+            last_rotated,
+            expires_at,
+            version,
+            source,
+        } = self;
+        f.debug_struct("Secret")
+            .field("value", &"[redacted]")
+            .field("key", key)
+            .field("last_rotated", last_rotated)
+            .field("expires_at", expires_at)
+            .field("version", version)
+            .field("source", source)
+            .finish()
+    }
 }
 
 impl Secret {
@@ -814,5 +838,13 @@ mod tests {
         let manager = SecretsManager::new(Box::new(provider));
         let val = manager.get_secret_value("k").await.unwrap();
         assert_eq!(val, "v");
+    }
+
+    #[test]
+    fn debug_output_hides_the_value() {
+        let secret = Secret::new("API_KEY", "hunter2-value", "memory");
+        let shown = format!("{secret:?} {secret:#?}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(shown.contains("API_KEY"), "{shown}");
     }
 }
