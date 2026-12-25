@@ -48,6 +48,8 @@ Before you upgrade, check these behavior changes:
 ### Fixed
 
 - A `VAK_` switch set to `1`, `yes` or `on` turned the setting off.
+- Python 3.9 and 3.10: `get_audit_logs` raised `ValueError` on the kernel's
+  timestamps, which carry nanoseconds. This affects 0.5.0.
 - `vak receipt verify` accepted a result that didn't match the one logged.
 - Cedar: under the built-in schema, every call from the Python SDK was denied,
   because the SDK records a role for each agent. The schema now declares
