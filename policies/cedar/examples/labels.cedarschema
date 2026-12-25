@@ -21,6 +21,8 @@ namespace Vak {
   entity Agent {
     internal: Bool,
     name: String,
+    // The Python SDK records a role for every agent.
+    role?: String,
   };
 
   entity Tool {

@@ -1,6 +1,6 @@
 # VAK API Reference
 
-> An overview of the public API of VAK 0.5.0. The generated reference for the
+> An overview of the public API of VAK 0.5.1. The generated reference for the
 > Rust crate is on [docs.rs/vak](https://docs.rs/vak).
 
 ---
@@ -98,7 +98,7 @@ use vak::prelude::*;
 **Library version:**
 
 ```rust
-let version_str: &str = vak::VERSION;           // "0.5.0"
+let version_str: &str = vak::VERSION;           // "0.5.1"
 let (major, minor, patch) = vak::version();      // (1, 0, 0)
 ```
 

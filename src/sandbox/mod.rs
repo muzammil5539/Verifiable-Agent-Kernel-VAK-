@@ -197,6 +197,9 @@ impl SandboxState {
     fn new(config: &SandboxConfig) -> Self {
         let limits = StoreLimitsBuilder::new()
             .memory_size(config.memory_limit)
+            // `memory_size` is per memory, so allow one: with several, each
+            // could grow to the whole limit.
+            .memories(1)
             .table_elements(MAX_TABLE_ELEMENTS)
             .build();
 
@@ -410,6 +413,31 @@ mod tests {
         let sandbox = echo_sandbox(SandboxConfig::default());
         let input = serde_json::json!({"operation": "add", "operands": [1, 2]});
         assert_eq!(sandbox.execute("execute", &input).unwrap(), input);
+    }
+
+    #[test]
+    fn test_a_second_memory_cannot_add_to_the_limit() {
+        // `memory_size` bounds each linear memory on its own, so a module
+        // with several would hold that much in every one of them.
+        let limit = 2 * 64 * 1024;
+        let mut sandbox = WasmSandbox::new(SandboxConfig {
+            memory_limit: limit,
+            ..SandboxConfig::default()
+        })
+        .unwrap();
+        sandbox
+            .load_skill(
+                br#"(module
+                  (memory (export "memory") 2)
+                  (memory 2)
+                  (func (export "answer") (result i32) (i32.const 42)))"#,
+            )
+            .unwrap();
+        let result = sandbox.execute_simple("answer");
+        assert!(
+            matches!(result, Err(SandboxError::Instantiation(_))),
+            "expected refusal, got {result:?}"
+        );
     }
 
     #[test]

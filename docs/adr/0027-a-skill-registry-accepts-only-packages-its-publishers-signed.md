@@ -74,8 +74,8 @@ when verification refuses the skill.
 ## Consequences
 
 - **Anyone can run a registry.** It is a directory and a command. VAK runs no
-  public registry, so `MarketplaceConfig::default()`'s `registry_url` still
-  names a host that doesn't answer; set it.
+  public registry, so `MarketplaceConfig::default()` has no `registry_url`; set
+  one. (Before 0.5.1 the default named a host that didn't answer.)
 - **One writer at a time.** Publishes and yanks take a lock within one
   process; two `vak registry publish` runs at once on one directory can lose
   one record update. Keep one operator, or one publishing job, per registry.

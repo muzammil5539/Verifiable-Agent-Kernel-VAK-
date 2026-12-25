@@ -61,21 +61,29 @@ its visibility to public.
 
 ## Each release
 
-1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
+1. Search the docs for text that still calls shipped work unreleased, and
+   fix what this release ships:
+
+   ```bash
+   grep -rniE "unreleased|next release" README.md docs cli/README.md src/lib.rs
+   ```
+
+   The changelog's own `[Unreleased]` heading and the step below are expected.
+2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
    and add a fresh empty `## [Unreleased]` above it. The section becomes the
    release notes, so put a short summary at its top.
-2. Make sure `Cargo.toml` (workspace), `cli/Cargo.toml` (its `vak` dependency),
+3. Make sure `Cargo.toml` (workspace), `cli/Cargo.toml` (its `vak` dependency),
    `pyproject.toml` and `python/vak/_version.py` all say `X.Y.Z`. The workflow
    refuses a tag that doesn't match.
-3. Commit, push to `main`, and wait for CI to pass.
-4. Tag and push:
+4. Commit, push to `main`, and wait for CI to pass.
+5. Tag and push:
 
    ```bash
    git tag -a vX.Y.Z -m "VAK X.Y.Z"
    git push origin vX.Y.Z
    ```
 
-5. Watch the Release workflow in the Actions tab. When it finishes, open the
+6. Watch the Release workflow in the Actions tab. When it finishes, open the
    draft under Releases, read it, and press **Publish**.
 
 ## Dry run

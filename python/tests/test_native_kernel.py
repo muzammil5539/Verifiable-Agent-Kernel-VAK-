@@ -140,3 +140,36 @@ def test_receipts_are_signed_with_the_key_in_the_file(tmp_path):
     key.write_text("not a key")
     with pytest.raises(VakError, match="audit signing key"):
         VakKernel(audit_signing_key_path=key).initialize()
+
+
+def test_typed_policy_settings_reach_the_kernel(tmp_path):
+    limits = tmp_path / "limits.json"
+    limits.write_text(
+        '{"tools": [{"tool": "calculator", "constraints": [{"name": "add_only",'
+        ' "type": "IN", "field": "operation", "values": ["add"]}]}]}'
+    )
+    kernel = _vak_native.Kernel.from_settings(
+        {"argument_limits": str(limits), "datalog": True}
+    )
+    kernel.register_agent("agent-1", "Agent One", {})
+    args = {"operands": [2, 3]}
+    assert kernel.execute_tool("calculator", "agent-1", "add", args, 5000, None)["success"]
+    with pytest.raises(PermissionError):
+        kernel.execute_tool("calculator", "agent-1", "multiply", args, 5000, None)
+
+
+def test_an_unknown_policy_format_is_refused():
+    with pytest.raises(ValueError, match="policy_format"):
+        _vak_native.Kernel.from_settings({"policy_format": "rego"})
+
+
+def test_an_agent_with_a_role_passes_the_default_cedar_schema(tmp_path):
+    # The SDK records a role for every agent, so the schema must take it.
+    policy = tmp_path / "policy.cedar"
+    policy.write_text('@id("any") permit (principal, action, resource);')
+    kernel = _vak_native.Kernel.from_settings(
+        {"policy_format": "cedar", "policy_paths": [str(policy)]}
+    )
+    kernel.register_agent("agent-1", "Agent One", {"role": "default"})
+    result = kernel.execute_tool("echo", "agent-1", "say", {}, 5000, None)
+    assert result["success"] is True, result["error"]

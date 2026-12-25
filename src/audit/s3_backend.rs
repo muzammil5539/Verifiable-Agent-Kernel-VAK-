@@ -47,8 +47,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 // Configuration
 
-/// Configuration for S3 audit backend
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Configuration for S3 audit backend. Its `Debug` output hides the
+/// credentials; serializing it does not.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct S3Config {
     /// S3 bucket name
     pub bucket: String,
@@ -78,6 +79,43 @@ pub struct S3Config {
     pub server_side_encryption: bool,
     /// KMS key ID for encryption (optional)
     pub kms_key_id: Option<String>,
+}
+
+impl std::fmt::Debug for S3Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destructured, so a new field has to be handled here.
+        let Self {
+            bucket,
+            region,
+            key_prefix,
+            access_key_id,
+            secret_access_key,
+            session_token,
+            endpoint_url,
+            compression,
+            batch_size,
+            flush_interval_secs,
+            storage_class,
+            server_side_encryption,
+            kms_key_id,
+        } = self;
+        let hidden = |v: &Option<String>| v.as_ref().map(|_| "[redacted]");
+        f.debug_struct("S3Config")
+            .field("bucket", bucket)
+            .field("region", region)
+            .field("key_prefix", key_prefix)
+            .field("access_key_id", &hidden(access_key_id))
+            .field("secret_access_key", &hidden(secret_access_key))
+            .field("session_token", &hidden(session_token))
+            .field("endpoint_url", endpoint_url)
+            .field("compression", compression)
+            .field("batch_size", batch_size)
+            .field("flush_interval_secs", flush_interval_secs)
+            .field("storage_class", storage_class)
+            .field("server_side_encryption", server_side_encryption)
+            .field("kms_key_id", kms_key_id)
+            .finish()
+    }
 }
 
 impl S3Config {
@@ -1046,5 +1084,18 @@ pub(crate) mod tests {
         assert!(config.access_key_id.is_some() && !config.compression);
         let backend = tokio_test::block_on(S3AuditBackend::new(config)).unwrap();
         assert!(backend.generate_object_key().ends_with(".jsonl"));
+    }
+
+    #[test]
+    fn debug_output_hides_the_credentials() {
+        let mut config = S3Config::new("bucket", "region");
+        config.access_key_id = Some("key-id-value".to_string());
+        config.secret_access_key = Some("secret-key-value".to_string());
+        config.session_token = Some("token-value".to_string());
+        let shown = format!("{config:?} {config:#?}");
+        for value in ["key-id-value", "secret-key-value", "token-value"] {
+            assert!(!shown.contains(value), "{shown}");
+        }
+        assert!(shown.contains("bucket"), "{shown}");
     }
 }

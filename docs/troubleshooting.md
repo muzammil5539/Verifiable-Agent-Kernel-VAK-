@@ -9,9 +9,9 @@ as exceptions.
 | Code | Meaning |
 |---|---|
 | 0 | Allowed and ran, or verified. |
-| 1 | An error: a bad config file, an unknown agent, a rate limit, a bad key. |
+| 1 | An error: a bad config file, a bad key, a missing file. |
 | 2 | A bad command line. |
-| 3 | Refused by policy. Nothing ran. |
+| 3 | Refused by policy, a guard, the rate limit or agent admission. Nothing ran. |
 | 4 | Allowed, but the tool failed. |
 | 5 | Verification failed: the log or receipt doesn't match. |
 
@@ -185,8 +185,8 @@ CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --features full
 **The `wasm32-unknown-unknown` target is missing.** Skills need it:
 `rustup target add wasm32-unknown-unknown`.
 
-**The Python extension won't build.** It needs `maturin` and the `python`
-feature: `maturin develop --release --features python`.
+**The Python extension won't build.** Build it with `maturin`:
+`maturin develop --release`.
 
 **`cedar_check` fails.** SymCC proofs need the `cvc5` solver (1.3.1) on your
 `PATH`, and the `cedar-analysis` feature.

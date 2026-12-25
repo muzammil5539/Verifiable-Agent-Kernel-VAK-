@@ -5,6 +5,21 @@ crate, the `vak-cli` command and the `verifiable-agent-kernel` Python
 package. The 0.1.0 to 1.0.0 headings in the
 [changelog](changelog.md) were internal milestones and were never published.
 
+## From 0.5.0 to 0.5.1
+
+0.5.1 changes neither the configuration file nor the audit log format. Check
+these before you upgrade; the [changelog](changelog.md) has the details.
+
+- `VAK_` switches read `1`, `yes`, `on` and `true` as on, and `0`, `no`,
+  `off` and `false` as off. Before, only `true` turned one on. Any other value
+  is now an error.
+- `vak receipt verify` also checks a result file against the hash in the log,
+  and exits 5 if they differ.
+- A WASM skill with more than one memory is refused.
+- MCP `resources/read` is refused; it only ever returned placeholder text.
+- The marketplace has no default registry address. Set `registry_url`.
+- `vak` exits 3, not 1, when the rate limit or agent admission refuses a call.
+
 ## From 0.4.0 to 0.5.0
 
 0.5.0 closes security holes, so a few things that used to run are now refused.
@@ -16,11 +31,18 @@ Check these before you upgrade; the [changelog](changelog.md) has the details.
 - A policy file with an unknown key, an effect other than `permit` or
   `forbid`, or a `&&` or `||` condition no longer loads, and every call is
   denied until you fix it. Wildcards inside quotes now match.
-- `vak mcp` takes the agent name from `--agent`.
+- `vak mcp` takes the agent name from `--agent` (default `anonymous`). The
+  tools no longer take `agent_id`, and a call that sends a different one is
+  refused.
 - `NeuroSymbolicPipeline` needs an executor.
 - The kernel won't start with `security.require_signed_requests: true`, or
   with `audit.max_log_size_bytes` or `audit.retention_count` changed from
   their defaults. Remove those lines.
+- A skill runs under its manifest's `permissions.max_memory_mb`, 64 MiB when
+  unset. One that needs more needs that field and a re-signed manifest.
+- Rust code that builds some public structs as struct literals needs new
+  fields, such as `memory_limit_bytes: None` on `ToolRequest`. The
+  [changelog](changelog.md) lists them.
 - You can't go back. 0.4.0 can't verify an audit log that 0.5.0 has written
   to, so keep a copy of the log before you upgrade.
 
@@ -42,33 +64,6 @@ Check these before you upgrade; the [changelog](changelog.md) has the details.
    ```bash
    vak check -c vak.yaml TOOL ARGS
    ```
-
-## Coming in the next release
-
-The `[Unreleased]` section of the [changelog](changelog.md) lists what is on
-`main`. Nothing there changes the configuration file or the audit log format.
-Three changes can affect existing code:
-
-- **MCP clients.** `vak mcp` binds one agent to the server (`--agent NAME`,
-  default `anonymous`). The tools no longer take `agent_id`, and a call that
-  sends a different one is refused.
-- **Rust.** `VerifyPlanToolHandler` becomes a struct with `new(agent)` and
-  `Default`. `ExecuteSkillToolHandler::new(kernel)` acts for `anonymous`; use
-  `for_agent(kernel, agent)` for another agent. `ToolRequest` has a new
-  public field, so code that builds it as a struct literal needs
-  `memory_limit_bytes: None`. So do `PolicyDecision::Allow`, the YAML
-  `CedarRule` and `CedarDecision::Allow`; `PolicyDecision::allow(reason)`
-  builds an allow without naming the fields. A guard verdict can now be
-  `GuardVerdict::Limit`, recorded as `"verdict": "limit"` with
-  `memory_limit_bytes` and `reason`, so code that reads guard verdicts from
-  the audit log needs to expect it.
-- **Skill memory.** A skill now runs under its manifest's
-  `permissions.max_memory_mb`, which is 64 MiB when the manifest doesn't set
-  it. A skill that needs more than 64 MiB needs that field in its manifest,
-  and a re-signed manifest.
-
-The Python package gains `guard` and `register_tool`, and two threads can
-call one kernel at once.
 
 ## Python API changes before 0.4.0
 

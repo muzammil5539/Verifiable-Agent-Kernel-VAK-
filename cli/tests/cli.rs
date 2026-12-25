@@ -147,6 +147,25 @@ fn run_receipt_and_log_verify_end_to_end() {
     );
     assert_eq!(receipt.status.code(), Some(0), "{receipt:?}");
     assert_eq!(json(&receipt)["verified"], true);
+    assert_eq!(json(&receipt)["result_checked"], true);
+
+    // A real receipt beside a result the call didn't return.
+    let mut forged = response.clone();
+    forged["response"]["result"]["result"] = 500.0.into();
+    fs::write(path.join("forged.json"), forged.to_string()).unwrap();
+    let forged = vak(
+        path,
+        &[
+            "receipt",
+            "verify",
+            "forged.json",
+            "--log",
+            "audit.jsonl",
+            "--public-key",
+            &public,
+        ],
+    );
+    assert_eq!(forged.status.code(), Some(5), "{forged:?}");
 
     // The same receipt read from stdin.
     let mut child = Command::new(env!("CARGO_BIN_EXE_vak"))
@@ -294,6 +313,23 @@ fn a_missing_log_is_not_created() {
 }
 
 #[test]
+fn a_switch_with_an_unknown_value_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |value: &str| {
+        Command::new(env!("CARGO_BIN_EXE_vak"))
+            .args(["run", "calculator", ADD])
+            .env("VAK_POLICY__ENABLED", value)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run("1").status.code(), Some(0));
+    let wrong = run("enabled");
+    assert_eq!(wrong.status.code(), Some(1), "{wrong:?}");
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("VAK_POLICY__ENABLED"));
+}
+
+#[test]
 fn without_a_config_file_the_environment_applies() {
     let dir = tempfile::tempdir().unwrap();
     let run = Command::new(env!("CARGO_BIN_EXE_vak"))
@@ -305,4 +341,21 @@ fn without_a_config_file_the_environment_applies() {
     assert!(run.status.success(), "{run:?}");
     let verify = vak(dir.path(), &["audit", "verify", "--log", "env-audit.jsonl"]);
     assert_eq!(json(&verify)["entries"], 2);
+}
+
+#[test]
+fn a_call_refused_before_policy_exits_as_a_refusal() {
+    for (config, policy_id) in [
+        (
+            "security:\n  require_registered_agents: true\n",
+            "security.require_registered_agents",
+        ),
+        ("security:\n  max_requests_per_minute: 0\n", "kernel.budget"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("vak.yaml"), config).unwrap();
+        let run = vak(dir.path(), &["run", "-c", "vak.yaml", "calculator", ADD]);
+        assert_eq!(run.status.code(), Some(3), "{config}: {run:?}");
+        assert_eq!(json(&run)["refused"]["policy_id"], policy_id, "{config}");
+    }
 }

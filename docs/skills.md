@@ -198,7 +198,7 @@ doesn't check out against a key you trust is refused with exit 5.
 
 ## Running a registry
 
-**Unreleased.** A registry is a directory, kept with `vak registry` and served
+A registry is a directory, kept with `vak registry` and served
 read-only with `vak registry serve` (Cargo feature `registry-server`, on in the
 `vak` command). It takes a version only if the publisher it's published under
 signed it, and never replaces one. See ADR 0027.

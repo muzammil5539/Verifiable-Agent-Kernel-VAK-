@@ -31,7 +31,7 @@
 //!
 //! ## Quick Start
 //!
-//! ```rust,ignore
+//! ```rust
 //! use vak::prelude::*;
 //! use vak::kernel::config::KernelConfig;
 //!
@@ -48,11 +48,11 @@
 //!     // Execute a tool through the kernel
 //!     let request = ToolRequest::new("calculator", serde_json::json!({
 //!         "operation": "add",
-//!         "a": 1,
-//!         "b": 2
+//!         "operands": [1, 2]
 //!     }));
 //!
 //!     let response = kernel.execute(&agent_id, &session_id, request).await?;
+//!     assert!(response.success);
 //!     println!("Result: {:?}", response.result);
 //!
 //!     Ok(())
@@ -133,7 +133,6 @@
 //!
 //! MIT OR Apache-2.0
 
-#![doc(html_root_url = "https://docs.rs/vak/0.1.0")]
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(rustdoc::missing_doc_code_examples)]

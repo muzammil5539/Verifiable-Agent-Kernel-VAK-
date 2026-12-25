@@ -305,7 +305,7 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12"]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -318,32 +318,30 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e "./python[dev]" || pip install pytest pytest-asyncio
-          pip install -r requirements.txt || true
+          pip install "pytest>=7.0" "pytest-asyncio>=0.21"
 
       - name: Run Python tests
         run: python -m pytest python/tests/ -v --tb=short
 
-      # The native module, once: the bindings' Rust tests, then the whole
-      # SDK suite against the built module (docs/adr/0011).
       - name: Install Rust toolchain
-        if: matrix.python-version == '3.12'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Test the native bindings (Rust)
         if: matrix.python-version == '3.12'
         run: cargo test --features python --lib "python::"
 
+      # The whole SDK suite against the built module (docs/adr/0011), on
+      # every version the wheel claims: one abi3 wheel serves them all.
       - name: Test the native module (Python)
-        if: matrix.python-version == '3.12'
         env:
           VAK_REQUIRE_NATIVE: "1"
         run: |
           python -m venv .venv-native
           . .venv-native/bin/activate
-          pip install maturin pytest
+          pip install maturin "pytest>=7.0" "pytest-asyncio>=0.21"
           maturin develop
           python -m pytest python/tests/ -v --tb=short
+          python .github/release-smoke/smoke.py --wheel
 
   # Benchmarks (non-blocking, for tracking performance)
   benchmarks:

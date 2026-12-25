@@ -17,7 +17,7 @@ name = "vak"
 path = "src/main.rs"
 
 [features]
-default = ["mcp", "registry"]
+default = ["mcp", "registry", "cedar", "swarm"]
 # `vak mcp`: the kernel's MCP server over stdio (vak's `integrations`).
 mcp = ["vak/integrations"]
 # `vak registry` and `vak skill`: keep, serve and install from a skill
@@ -25,14 +25,17 @@ mcp = ["vak/integrations"]
 registry = ["vak/registry-server"]
 # Cedar policies (`policy.format: cedar`).
 cedar = ["vak/cedar"]
+# Signed quorum votes (`policy.quorum`; vak's `swarm`).
+swarm = ["vak/swarm"]
 
 [dependencies]
-vak = { path = "..", version = "0.5.0" }
+vak = { path = "..", version = "0.5.1" }
 clap = { version = "4.5", features = ["derive"] }
 tokio = { workspace = true }
 serde_json = { workspace = true }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
+sha2 = { workspace = true }
 uuid = { workspace = true }
 tracing-subscriber = { workspace = true }
 

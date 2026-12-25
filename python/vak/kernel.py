@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import re
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +56,14 @@ _NO_KERNEL = (
     "needs the native kernel (vak._vak_native), which is not available; "
     "build it with `maturin develop`"
 )
+
+
+def _parse_timestamp(value: str) -> datetime:
+    """Read one of the kernel's RFC 3339 times, which can carry nanoseconds.
+
+    Before Python 3.11, ``fromisoformat`` reads at most six fraction digits.
+    """
+    return datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", value))
 
 
 def _load_native() -> Any:
@@ -95,6 +104,15 @@ def _kernel_settings(config: KernelConfig) -> dict[str, Any]:
         settings["tool_memory_limit_bytes"] = dict(security.tool_memory_limits)
     if config.audit.log_path:
         settings["audit_log_path"] = str(config.audit.log_path)
+    # Sent only when set, so an unchanged config sends what it always has.
+    if policy.format != "yaml":
+        settings["policy_format"] = policy.format
+    for key in ("cedar_schema", "argument_limits", "quorum"):
+        path = getattr(policy, key)
+        if path:
+            settings[key] = str(path)
+    if policy.datalog:
+        settings["datalog"] = True
     labels = policy.labels
     if labels.enabled or labels.sources or labels.external:
         settings["labels"] = {
@@ -993,7 +1011,7 @@ class VakKernel:
         policy_data = data.get("policy_decision") or {}
         return AuditEntry(
             entry_id=data["entry_id"],
-            timestamp=datetime.fromisoformat(data["timestamp"]),
+            timestamp=_parse_timestamp(data["timestamp"]),
             level=AuditLevel(data["level"]),
             agent_id=data["agent_id"],
             action=data["action"],

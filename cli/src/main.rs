@@ -18,10 +18,11 @@ use std::sync::Arc;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use vak::audit::transparency::{verify_inclusion, MerkleLog, SignedTreeHead};
 use vak::kernel::config::KernelConfig;
-use vak::kernel::types::{AuditReceipt, KernelError, PolicyDecision};
+use vak::kernel::types::{canonical_json, AuditReceipt, KernelError, PolicyDecision};
 use vak::kernel::{AuditLog, FileAuditLog, Kernel, SqliteAuditLog};
 use vak::prelude::{AgentId, SessionId, ToolRequest};
 
@@ -321,7 +322,7 @@ fn load_config(path: Option<&Path>) -> Result<KernelConfig, Failure> {
     match path {
         Some(path) => KernelConfig::from_file(path).map_err(|e| Failure::error(e.to_string())),
         // No file: the defaults with `VAK_*` environment variables over them.
-        None => Ok(KernelConfig::from_env()),
+        None => KernelConfig::try_from_env().map_err(|e| Failure::error(e.to_string())),
     }
 }
 
@@ -382,16 +383,35 @@ async fn run(call: CallArgs, key: Option<&Path>) -> Outcome {
             }))?;
             Ok(if success { 0 } else { EXIT_TOOL_FAILED })
         }
-        Err(KernelError::PolicyViolation { policy_id, reason }) => {
-            print_json(&json!({
-                "agent_id": agent,
-                "tool": call.tool,
-                "refused": { "policy_id": policy_id, "reason": reason },
-            }))?;
-            Ok(EXIT_REFUSED)
-        }
-        Err(e) => Err(Failure::error(e.to_string())),
+        Err(error) => match refusal(&error) {
+            Some((policy_id, reason)) => {
+                print_json(&json!({
+                    "agent_id": agent,
+                    "tool": call.tool,
+                    "refused": { "policy_id": policy_id, "reason": reason },
+                }))?;
+                Ok(EXIT_REFUSED)
+            }
+            None => Err(Failure::error(error.to_string())),
+        },
     }
+}
+
+/// The policy id and reason of an error that means the kernel refused the
+/// call and ran nothing, or `None` for any other error. The ids are the ones
+/// the audit log records.
+fn refusal(error: &KernelError) -> Option<(String, String)> {
+    let (policy_id, reason) = match error {
+        KernelError::PolicyViolation { policy_id, reason } => (policy_id.as_str(), reason.clone()),
+        KernelError::RateLimited { .. } => ("kernel.budget", error.to_string()),
+        KernelError::AgentNotFound { .. } => {
+            ("security.require_registered_agents", error.to_string())
+        }
+        KernelError::AgentSuspended { .. } => ("kernel.admission", error.to_string()),
+        KernelError::SessionConflict { .. } => ("kernel.session", error.to_string()),
+        _ => return None,
+    };
+    Some((policy_id.to_string(), reason))
 }
 
 // Audit logs and receipts
@@ -491,7 +511,9 @@ async fn audit_head(args: &LogArgs, key: &Path) -> Outcome {
     Ok(0)
 }
 
-fn read_receipt(path: &Path) -> Result<AuditReceipt, Failure> {
+/// The receipt in `path`, and the result that came with it, if the file is a
+/// response rather than a bare receipt.
+fn read_receipt(path: &Path) -> Result<(AuditReceipt, Option<Value>), Failure> {
     let text = if path == Path::new("-") {
         std::io::read_to_string(std::io::stdin()).map_err(|e| Failure::error(e.to_string()))?
     } else {
@@ -500,22 +522,22 @@ fn read_receipt(path: &Path) -> Result<AuditReceipt, Failure> {
     let value: Value =
         serde_json::from_str(&text).map_err(|e| Failure::error(format!("receipt: {e}")))?;
     // Accept a bare receipt, a ToolResponse, or `vak run`'s output.
-    let receipt = value
-        .pointer("/response/receipt")
-        .or_else(|| value.get("receipt"))
-        .unwrap_or(&value);
+    let response = value.get("response").unwrap_or(&value);
+    let result = response.get("result").filter(|r| !r.is_null()).cloned();
+    let receipt = response.get("receipt").unwrap_or(&value);
     if receipt.is_null() {
         return Err(Failure::error(
             "receipt: the response has no receipt (the call was refused before it ran)",
         ));
     }
-    serde_json::from_value(receipt.clone())
-        .map_err(|e| Failure::error(format!("receipt: not a VAK receipt: {e}")))
+    let receipt = serde_json::from_value(receipt.clone())
+        .map_err(|e| Failure::error(format!("receipt: not a VAK receipt: {e}")))?;
+    Ok((receipt, result))
 }
 
 async fn receipt_verify(receipt: &Path, log: &LogArgs, public_key: &str) -> Outcome {
     let trusted = parse_public_key(public_key)?;
-    let receipt = read_receipt(receipt)?;
+    let (receipt, result) = read_receipt(receipt)?;
     let head: &SignedTreeHead = &receipt.tree_head;
     head.verify(&trusted)
         .map_err(|_| Failure::verify("the tree head is not signed by that key"))?;
@@ -542,23 +564,31 @@ async fn receipt_verify(receipt: &Path, log: &LogArgs, public_key: &str) -> Outc
             },
         )?;
     }
-    if let Some(outcome) = entries
+    let outcome = entries
         .get(usize::try_from(receipt.outcome_leaf).unwrap_or(usize::MAX))
         .and_then(|e| e.outcome.as_ref())
-    {
-        if outcome.decision_leaf != receipt.decision_leaf {
+        .ok_or_else(|| {
+            Failure::verify(format!("entry {} is not an outcome", receipt.outcome_leaf))
+        })?;
+    if outcome.decision_leaf != receipt.decision_leaf {
+        return Err(Failure::verify(
+            "the outcome entry belongs to a different decision",
+        ));
+    }
+    // A handle stands for a result the kernel kept, so there is nothing to
+    // compare it with.
+    let result = result.filter(|r| vak::kernel::ifc::handle_id(r).is_none());
+    if let Some(result) = &result {
+        let digest = hex::encode(Sha256::digest(canonical_json(result).as_bytes()));
+        if outcome.result_sha256.as_deref() != Some(digest.as_str()) {
             return Err(Failure::verify(
-                "the outcome entry belongs to a different decision",
+                "the result is not the one the log recorded for this call",
             ));
         }
-    } else {
-        return Err(Failure::verify(format!(
-            "entry {} is not an outcome",
-            receipt.outcome_leaf
-        )));
     }
     print_json(&json!({
         "verified": true,
+        "result_checked": result.is_some(),
         "decision_leaf": receipt.decision_leaf,
         "outcome_leaf": receipt.outcome_leaf,
         "tree_size": head.head.size,

@@ -7,7 +7,6 @@
 //!
 //! - **LangChain**: Tool and chain execution hooks
 //! - **AutoGPT**: Task planning and execution interception
-//! - **LlamaIndex**: Query engine integration
 //! - **MCP**: Model Context Protocol server (INT-001, INT-002)
 //!
 //! # Architecture

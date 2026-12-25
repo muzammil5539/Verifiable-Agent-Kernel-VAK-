@@ -7,6 +7,8 @@ of what happens without the native module use ``no_native``. Agent
 bookkeeping and the error types work either way.
 """
 
+from datetime import timedelta
+
 import pytest
 
 from vak import (
@@ -23,6 +25,7 @@ from vak import (
     VakKernel,
 )
 from vak.config import SecurityConfig
+from vak.kernel import _parse_timestamp
 
 
 def kernel_with(*agents, config=None):
@@ -327,3 +330,46 @@ class TestRemovedMethods:
     )
     def test_is_not_on_the_kernel(self, name):
         assert not hasattr(VakKernel, name)
+
+
+def test_policy_settings_are_sent_only_when_set():
+    from vak.config import PolicyConfig
+    from vak.kernel import _kernel_settings
+
+    keys = {"policy_format", "cedar_schema", "datalog", "argument_limits", "quorum"}
+    assert not keys & _kernel_settings(KernelConfig()).keys()
+
+    settings = _kernel_settings(
+        KernelConfig(
+            policy=PolicyConfig(
+                format="cedar",
+                cedar_schema="schema.cedarschema",
+                datalog=True,
+                argument_limits="limits.yaml",
+                quorum="quorum.yaml",
+            )
+        )
+    )
+    assert {key: settings[key] for key in keys} == {
+        "policy_format": "cedar",
+        "cedar_schema": "schema.cedarschema",
+        "datalog": True,
+        "argument_limits": "limits.yaml",
+        "quorum": "quorum.yaml",
+    }
+
+
+@pytest.mark.parametrize(
+    "value,microsecond",
+    [
+        ("2026-12-25T17:08:05.668791902+00:00", 668791),
+        ("2026-12-25T17:08:05.668791+00:00", 668791),
+        ("2026-12-25T17:08:05.668+00:00", 668000),
+        ("2026-12-25T17:08:05+00:00", 0),
+    ],
+)
+def test_kernel_timestamps_are_read_at_any_precision(value, microsecond):
+    """Python 3.9 and 3.10 can't read nanoseconds by themselves."""
+    parsed = _parse_timestamp(value)
+    assert parsed.microsecond == microsecond
+    assert parsed.utcoffset() == timedelta(0)

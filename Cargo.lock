@@ -4136,7 +4136,7 @@ dependencies = [
 
 [[package]]
 name = "vak"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -4181,12 +4181,13 @@ dependencies = [
 
 [[package]]
 name = "vak-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "clap",
  "ed25519-dalek",
  "hex",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tracing-subscriber",

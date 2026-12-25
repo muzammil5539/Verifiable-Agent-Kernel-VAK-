@@ -50,7 +50,7 @@ apply whichever you use.
 | To put it in front of Python tools | The [Python SDK](python-sdk.md): `pip install verifiable-agent-kernel` |
 | A command line, or an MCP server for an MCP client | The [`vak` command](cli.md) |
 
-The current release is **0.5.0**. [Installation](installation.md) lists every
+The current release is **0.5.1**. [Installation](installation.md) lists every
 way to get it, and the [quick start](quickstart.md) walks through an allowed call, a refused
 one and a log check, from the command line, Rust and Python.
 

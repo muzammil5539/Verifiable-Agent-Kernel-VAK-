@@ -47,7 +47,7 @@ scripted model, and prints the audit log at the end:
 | Claude Agent SDK | `claude_agent.py` | `pip install claude-agent-sdk` |
 
 ```sh
-maturin develop --release --features python    # from a checkout, until the next release
+maturin develop --release    # only from a checkout
 pip install langgraph langchain-core
 python examples/integrations/langgraph_agent.py
 ```

@@ -2351,10 +2351,11 @@ struct Dispatched {
     origin: Origin,
 }
 
-/// Hex SHA-256 of a tool result's JSON serialization.
+/// Hex SHA-256 of a tool result's [`types::canonical_json`], so the digest
+/// doesn't depend on the order a build of `serde_json` keeps object keys in.
 fn result_digest(result: &serde_json::Value) -> String {
-    let bytes = serde_json::to_vec(result).unwrap_or_default();
-    format!("{:x}", Sha256::digest(&bytes))
+    let bytes = types::canonical_json(result);
+    format!("{:x}", Sha256::digest(bytes.as_bytes()))
 }
 
 #[cfg(test)]

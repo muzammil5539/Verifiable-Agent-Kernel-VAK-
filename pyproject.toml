@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "verifiable-agent-kernel"
-version = "0.5.0"
+version = "0.5.1"
 description = "Verifiable Agent Kernel - Secure, policy-enforced AI agent execution with audit logging"
 readme = "README.md"
 license = {text = "MIT OR Apache-2.0"}
@@ -50,7 +50,16 @@ Issues = "https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/issues"
 # Cargo.toml so `cargo test --features python` can link libpython.
 # `pyo3/abi3-py39` builds one wheel per platform that works on every
 # Python from 3.9 up, so a release needs no wheel per Python version.
-features = ["python", "pyo3/extension-module", "pyo3/abi3-py39"]
+features = [
+    "python",
+    # Cedar policies, the reasoner guards and quorum votes, so a kernel
+    # config that names them works in the released wheel.
+    "cedar",
+    "reasoner",
+    "swarm",
+    "pyo3/extension-module",
+    "pyo3/abi3-py39",
+]
 python-source = "python"
 module-name = "vak._vak_native"
 
