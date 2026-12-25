@@ -96,6 +96,21 @@ jobs:
             tar -C dist -czf "dist/$name.tar.gz" "$name"
           fi
           rm -rf "dist/$name"
+      # The file as a user gets it: unpacked, its rules must refuse a call by
+      # its arguments.
+      - name: Test the packaged binary
+        shell: bash
+        run: |
+          name="vak-${{ needs.version.outputs.version }}-${{ matrix.target }}"
+          mkdir smoke
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z x "dist/$name.zip" -osmoke > /dev/null
+            exe="smoke/$name/vak.exe"
+          else
+            tar -C smoke -xzf "dist/$name.tar.gz"
+            exe="smoke/$name/vak"
+          fi
+          "$(command -v python || command -v python3)" .github/release-smoke/smoke.py --cli "$exe"
       - uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.target }}
@@ -124,6 +139,17 @@ jobs:
           target: ${{ matrix.target }}
           args: --release --locked --out dist
           manylinux: "2_28"
+      # The x86_64 macOS wheel needs an x86_64 Python (under Rosetta) to load.
+      - if: matrix.os == 'macos-latest' && matrix.target == 'x86_64'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Test the built wheel
+        shell: bash
+        run: |
+          python -m pip install dist/*.whl
+          python .github/release-smoke/smoke.py --wheel
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-${{ matrix.os }}-${{ matrix.target }}
@@ -143,6 +169,33 @@ jobs:
         with:
           name: sdist
           path: dist/*.tar.gz
+
+  sizes:
+    name: File sizes against the last release
+    needs: [version, binaries, wheels]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release view --repo "$GITHUB_REPOSITORY" --json tagName,assets > last.json
+          last="$(jq -r '.tagName | ltrimstr("v")' last.json)"
+          {
+            echo "| File | $VERSION (bytes) | $last (bytes) |"
+            echo "|---|---|---|"
+            for file in dist/*; do
+              name="$(basename "$file")"
+              old="$(jq -r --arg n "${name/"$VERSION"/$last}" \
+                '[.assets[] | select(.name == $n) | .size][0] // "none"' last.json)"
+              echo "| $name | $(stat -c%s "$file") | $old |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   github-release:
     name: Draft GitHub release
@@ -178,7 +231,7 @@ jobs:
   crates-io:
     name: Publish to crates.io
     if: github.ref_type == 'tag'
-    needs: [version, binaries]
+    needs: [version, binaries, wheels, sdist]
     runs-on: ubuntu-latest
     environment: crates-io
     steps:
@@ -196,7 +249,7 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    needs: [version, wheels, sdist]
+    needs: [version, binaries, wheels, sdist]
     if: github.ref_type == 'tag' && vars.PYPI_PUBLISH == 'true'
     runs-on: ubuntu-latest
     environment: pypi
