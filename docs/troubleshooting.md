@@ -9,9 +9,9 @@ as exceptions.
 | Code | Meaning |
 |---|---|
 | 0 | Allowed and ran, or verified. |
-| 1 | An error: a bad config file, an unknown agent, a rate limit, a bad key. |
+| 1 | An error: a bad config file, a bad key, a missing file. |
 | 2 | A bad command line. |
-| 3 | Refused by policy. Nothing ran. |
+| 3 | Refused by policy, a guard, the rate limit or agent admission. Nothing ran. |
 | 4 | Allowed, but the tool failed. |
 | 5 | Verification failed: the log or receipt doesn't match. |
 

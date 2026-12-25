@@ -383,16 +383,35 @@ async fn run(call: CallArgs, key: Option<&Path>) -> Outcome {
             }))?;
             Ok(if success { 0 } else { EXIT_TOOL_FAILED })
         }
-        Err(KernelError::PolicyViolation { policy_id, reason }) => {
-            print_json(&json!({
-                "agent_id": agent,
-                "tool": call.tool,
-                "refused": { "policy_id": policy_id, "reason": reason },
-            }))?;
-            Ok(EXIT_REFUSED)
-        }
-        Err(e) => Err(Failure::error(e.to_string())),
+        Err(error) => match refusal(&error) {
+            Some((policy_id, reason)) => {
+                print_json(&json!({
+                    "agent_id": agent,
+                    "tool": call.tool,
+                    "refused": { "policy_id": policy_id, "reason": reason },
+                }))?;
+                Ok(EXIT_REFUSED)
+            }
+            None => Err(Failure::error(error.to_string())),
+        },
     }
+}
+
+/// The policy id and reason of an error that means the kernel refused the
+/// call and ran nothing, or `None` for any other error. The ids are the ones
+/// the audit log records.
+fn refusal(error: &KernelError) -> Option<(String, String)> {
+    let (policy_id, reason) = match error {
+        KernelError::PolicyViolation { policy_id, reason } => (policy_id.as_str(), reason.clone()),
+        KernelError::RateLimited { .. } => ("kernel.budget", error.to_string()),
+        KernelError::AgentNotFound { .. } => {
+            ("security.require_registered_agents", error.to_string())
+        }
+        KernelError::AgentSuspended { .. } => ("kernel.admission", error.to_string()),
+        KernelError::SessionConflict { .. } => ("kernel.session", error.to_string()),
+        _ => return None,
+    };
+    Some((policy_id.to_string(), reason))
 }
 
 // Audit logs and receipts

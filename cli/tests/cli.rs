@@ -342,3 +342,20 @@ fn without_a_config_file_the_environment_applies() {
     let verify = vak(dir.path(), &["audit", "verify", "--log", "env-audit.jsonl"]);
     assert_eq!(json(&verify)["entries"], 2);
 }
+
+#[test]
+fn a_call_refused_before_policy_exits_as_a_refusal() {
+    for (config, policy_id) in [
+        (
+            "security:\n  require_registered_agents: true\n",
+            "security.require_registered_agents",
+        ),
+        ("security:\n  max_requests_per_minute: 0\n", "kernel.budget"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("vak.yaml"), config).unwrap();
+        let run = vak(dir.path(), &["run", "-c", "vak.yaml", "calculator", ADD]);
+        assert_eq!(run.status.code(), Some(3), "{config}: {run:?}");
+        assert_eq!(json(&run)["refused"]["policy_id"], policy_id, "{config}");
+    }
+}

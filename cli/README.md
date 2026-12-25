@@ -54,7 +54,7 @@ The refused call is in the log too: every decision is recorded before anything r
 | 0 | Success, or the call was allowed |
 | 1 | Error, such as a bad config, a missing file or bad JSON |
 | 2 | Bad command line |
-| 3 | The call was refused by policy or a guard |
+| 3 | The call was refused (by policy, a guard, the rate limit or agent admission) and nothing ran |
 | 4 | The call was allowed, ran, and the tool reported failure |
 | 5 | A log, receipt, skill signature or registry check failed verification |
 
