@@ -321,7 +321,7 @@ fn load_config(path: Option<&Path>) -> Result<KernelConfig, Failure> {
     match path {
         Some(path) => KernelConfig::from_file(path).map_err(|e| Failure::error(e.to_string())),
         // No file: the defaults with `VAK_*` environment variables over them.
-        None => Ok(KernelConfig::from_env()),
+        None => KernelConfig::try_from_env().map_err(|e| Failure::error(e.to_string())),
     }
 }
 

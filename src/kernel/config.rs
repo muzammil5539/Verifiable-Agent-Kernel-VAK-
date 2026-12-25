@@ -5,25 +5,22 @@
 //!
 //! ## Configuration Sources
 //!
-//! The kernel supports multiple configuration sources with the following priority (highest first):
-//! 1. Environment variables (prefixed with `VAK_`)
-//! 2. Configuration file (`vak.toml` or `vak.yaml`)
-//! 3. Default values
+//! [`KernelConfig::from_file`] reads a YAML or JSON file over the defaults.
+//! [`KernelConfig::from_env`] reads `VAK_*` environment variables over the
+//! defaults. TOML files are refused.
 //!
-//! ## Example Configuration File (TOML)
+//! ## Example Configuration File (YAML)
 //!
-//! ```toml
-//! [kernel]
-//! name = "production-kernel"
-//! max_concurrent_agents = 100
+//! ```yaml
+//! name: production-kernel
+//! max_concurrent_agents: 100
 //!
-//! [security]
-//! enable_sandboxing = true
-//! max_execution_time_ms = 30000
+//! security:
+//!   enable_sandboxing: true
 //!
-//! [audit]
-//! enabled = true
-//! log_level = "info"
+//! audit:
+//!   enabled: true
+//!   log_path: audit.jsonl
 //! ```
 
 use std::collections::BTreeMap;
@@ -334,6 +331,11 @@ impl KernelConfig {
     /// - `VAK_MAX_CONCURRENT_AGENTS` sets `max_concurrent_agents`
     /// - `VAK_SECURITY__ENABLE_SANDBOXING` sets `security.enable_sandboxing`
     ///
+    /// An on/off variable takes `true`, `1`, `yes` or `on`, or `false`, `0`,
+    /// `no` or `off`, in any case. Any other value is logged as an error and
+    /// read as the safer of the two. Use [`KernelConfig::try_from_env`] to
+    /// refuse it instead.
+    ///
     /// # Example
     ///
     /// ```rust
@@ -344,38 +346,79 @@ impl KernelConfig {
     /// ```
     #[must_use]
     pub fn from_env() -> Self {
+        let (config, errors) = Self::load_env(env_var);
+        for error in errors {
+            tracing::error!("{error}");
+        }
+        config
+    }
+
+    /// Like [`KernelConfig::from_env`], but refuses a value it doesn't
+    /// recognize for an on/off variable.
+    ///
+    /// # Errors
+    ///
+    /// [`KernelError::InvalidConfiguration`] naming every such variable.
+    pub fn try_from_env() -> Result<Self, KernelError> {
+        let (config, errors) = Self::load_env(env_var);
+        if errors.is_empty() {
+            Ok(config)
+        } else {
+            Err(KernelError::InvalidConfiguration {
+                message: errors.join("; "),
+            })
+        }
+    }
+
+    /// The configuration `env_var` describes, and what was wrong with it. A
+    /// switch with a wrong value is set to its safer side.
+    fn load_env(env_var: impl Fn(&str) -> Option<String>) -> (Self, Vec<String>) {
+        let mut errors = Vec::new();
+        // `safe` is the side a switch takes when its value can't be read.
+        let mut env_switch = |name: &str, safe: bool| {
+            let value = env_var(name)?;
+            if value.trim().is_empty() {
+                return None;
+            }
+            Some(parse_switch(&value).unwrap_or_else(|| {
+                errors.push(format!(
+                    "{name} is '{value}': use true, 1, yes or on, or false, 0, no or off"
+                ));
+                safe
+            }))
+        };
         let mut config = Self::default();
 
         // Load top-level settings
         if let Some(name) = env_var("VAK_NAME") {
             config.name = name;
         }
-        if let Some(n) = env_parse("VAK_MAX_CONCURRENT_AGENTS") {
+        if let Some(n) = parsed(&env_var, "VAK_MAX_CONCURRENT_AGENTS") {
             config.max_concurrent_agents = n;
         }
-        if let Some(secs) = env_parse("VAK_MAX_EXECUTION_TIME_SECS") {
+        if let Some(secs) = parsed(&env_var, "VAK_MAX_EXECUTION_TIME_SECS") {
             config.max_execution_time = Duration::from_secs(secs);
         }
 
         // Load security settings
-        if let Some(on) = env_bool("VAK_SECURITY__ENABLE_SANDBOXING") {
+        if let Some(on) = env_switch("VAK_SECURITY__ENABLE_SANDBOXING", true) {
             config.security.enable_sandboxing = on;
         }
-        if let Some(on) = env_bool("VAK_SECURITY__REQUIRE_SIGNED_REQUESTS") {
+        if let Some(on) = env_switch("VAK_SECURITY__REQUIRE_SIGNED_REQUESTS", true) {
             config.security.require_signed_requests = on;
         }
-        if let Some(on) = env_bool("VAK_SECURITY__ENABLE_RATE_LIMITING") {
+        if let Some(on) = env_switch("VAK_SECURITY__ENABLE_RATE_LIMITING", true) {
             config.security.enable_rate_limiting = on;
         }
-        if let Some(n) = env_parse("VAK_SECURITY__MAX_REQUESTS_PER_MINUTE") {
+        if let Some(n) = parsed(&env_var, "VAK_SECURITY__MAX_REQUESTS_PER_MINUTE") {
             config.security.max_requests_per_minute = n;
         }
 
         // Load audit settings
-        if let Some(on) = env_bool("VAK_AUDIT__ENABLED") {
+        if let Some(on) = env_switch("VAK_AUDIT__ENABLED", true) {
             config.audit.enabled = on;
         }
-        if let Some(on) = env_bool("VAK_AUDIT__INCLUDE_BODIES") {
+        if let Some(on) = env_switch("VAK_AUDIT__INCLUDE_BODIES", false) {
             config.audit.include_bodies = on;
         }
         if let Some(log_path) = env_var("VAK_AUDIT__LOG_PATH") {
@@ -389,7 +432,7 @@ impl KernelConfig {
         }
 
         // Load policy settings
-        if let Some(on) = env_bool("VAK_POLICY__ENABLED") {
+        if let Some(on) = env_switch("VAK_POLICY__ENABLED", true) {
             config.policy.enabled = on;
         }
         if let Some(default_decision) = env_var("VAK_POLICY__DEFAULT_DECISION") {
@@ -407,22 +450,22 @@ impl KernelConfig {
         if let Some(schema) = env_var("VAK_POLICY__CEDAR_SCHEMA") {
             config.policy.cedar_schema = Some(PathBuf::from(schema));
         }
-        if let Some(on) = env_bool("VAK_POLICY__ENABLE_CACHING") {
+        if let Some(on) = env_switch("VAK_POLICY__ENABLE_CACHING", true) {
             config.policy.enable_caching = on;
         }
 
         // Load resource limits
-        if let Some(n) = env_parse("VAK_RESOURCES__MAX_MEMORY_MB") {
+        if let Some(n) = parsed(&env_var, "VAK_RESOURCES__MAX_MEMORY_MB") {
             config.resources.max_memory_mb = n;
         }
-        if let Some(n) = env_parse("VAK_RESOURCES__MAX_CPU_TIME_MS") {
+        if let Some(n) = parsed(&env_var, "VAK_RESOURCES__MAX_CPU_TIME_MS") {
             config.resources.max_cpu_time_ms = n;
         }
-        if let Some(n) = env_parse("VAK_RESOURCES__MAX_CONNECTIONS") {
+        if let Some(n) = parsed(&env_var, "VAK_RESOURCES__MAX_CONNECTIONS") {
             config.resources.max_connections = n;
         }
 
-        config
+        (config, errors)
     }
 }
 
@@ -431,14 +474,20 @@ fn env_var(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
-/// `true` if `name` is set to "true" in any case, `false` if it is set to
-/// anything else, and `None` if it is unset.
-fn env_bool(name: &str) -> Option<bool> {
-    env_var(name).map(|value| value.to_lowercase() == "true")
+/// What an on/off value says, or `None` if it says neither.
+fn parse_switch(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
 }
 
 /// `name`'s value parsed as `T`, if it is set and parses.
-fn env_parse<T: std::str::FromStr>(name: &str) -> Option<T> {
+fn parsed<T: std::str::FromStr>(
+    env_var: &impl Fn(&str) -> Option<String>,
+    name: &str,
+) -> Option<T> {
     env_var(name)?.parse().ok()
 }
 
@@ -1018,6 +1067,44 @@ impl Default for ResourceConfig {
 
 #[cfg(test)]
 mod tests {
+
+    fn from_vars(vars: &[(&str, &str)]) -> (KernelConfig, Vec<String>) {
+        KernelConfig::load_env(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        })
+    }
+
+    #[test]
+    fn a_switch_takes_the_usual_spellings() {
+        for on in ["true", "TRUE", "1", "yes", "on", " On "] {
+            let (config, errors) = from_vars(&[("VAK_AUDIT__INCLUDE_BODIES", on)]);
+            assert!(config.audit.include_bodies && errors.is_empty(), "{on}");
+        }
+        for off in ["false", "0", "no", "OFF"] {
+            let (config, errors) = from_vars(&[("VAK_SECURITY__ENABLE_RATE_LIMITING", off)]);
+            assert!(
+                !config.security.enable_rate_limiting && errors.is_empty(),
+                "{off}"
+            );
+        }
+        let (config, errors) = from_vars(&[("VAK_AUDIT__ENABLED", "")]);
+        assert!(config.audit.enabled && errors.is_empty());
+    }
+
+    #[test]
+    fn a_wrong_switch_value_is_an_error_and_stays_safe() {
+        let (config, errors) = from_vars(&[
+            ("VAK_SECURITY__ENABLE_SANDBOXING", "enabled"),
+            ("VAK_POLICY__ENABLED", "2"),
+            ("VAK_AUDIT__INCLUDE_BODIES", "ture"),
+        ]);
+        assert!(config.security.enable_sandboxing);
+        assert!(config.policy.enabled);
+        assert!(!config.audit.include_bodies);
+        assert_eq!(errors.len(), 3, "{errors:?}");
+    }
 
     #[test]
     fn prompt_injection_settings_are_checked() {

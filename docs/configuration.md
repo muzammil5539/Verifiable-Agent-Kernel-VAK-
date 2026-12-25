@@ -194,6 +194,12 @@ put the setting in the file.
 Lists and maps, such as `allowed_tools` and `policy_paths`, can only be set in
 a file.
 
+An on/off variable takes `true`, `1`, `yes` or `on`, or `false`, `0`, `no` or
+`off`, in any case; an empty one counts as unset. With any other value `vak`
+refuses to start. In Rust, `KernelConfig::try_from_env` does the same, while
+`KernelConfig::from_env` logs the error and takes the safer side of that
+switch.
+
 `VAK_SKILLS_PATH` is different: it is read whenever `security.skills_path`
 is unset, with or without a file.
 

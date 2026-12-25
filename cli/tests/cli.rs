@@ -294,6 +294,23 @@ fn a_missing_log_is_not_created() {
 }
 
 #[test]
+fn a_switch_with_an_unknown_value_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |value: &str| {
+        Command::new(env!("CARGO_BIN_EXE_vak"))
+            .args(["run", "calculator", ADD])
+            .env("VAK_POLICY__ENABLED", value)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run("1").status.code(), Some(0));
+    let wrong = run("enabled");
+    assert_eq!(wrong.status.code(), Some(1), "{wrong:?}");
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("VAK_POLICY__ENABLED"));
+}
+
+#[test]
 fn without_a_config_file_the_environment_applies() {
     let dir = tempfile::tempdir().unwrap();
     let run = Command::new(env!("CARGO_BIN_EXE_vak"))
