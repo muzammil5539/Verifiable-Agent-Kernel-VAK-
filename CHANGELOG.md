@@ -7,6 +7,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-25
+
+The prebuilt `vak` binaries and Python wheels now include Cedar policies, the
+reasoner guards and quorum votes, and a batch of small security and
+correctness problems is fixed.
+
+Before you upgrade, check these behavior changes:
+
+- **`VAK_` switches.** `1`, `yes`, `on` and `true` now turn a switch on (before,
+  only `true` did), `0`, `no`, `off` and `false` turn it off, and any other
+  value is an error.
+- **`vak receipt verify` checks the result** file against the hash in the audit
+  log, and exits 5 if they differ.
+- **A WASM skill with more than one memory is refused.**
+- **MCP `resources/read` is refused.** It only ever returned placeholder text.
+  `enable_resources` is now off by default.
+- **The marketplace has no default registry address.** Set `registry_url`.
+- **`vak` exits 3** when the rate limit or agent admission refuses a call. It
+  exited 1.
+
+### Added
+
+- The prebuilt `vak` binaries include Cedar policies and quorum votes (the
+  reasoner guards were already in them). The Python wheels include all three.
+  In 0.5.0 a config that asked for a missing one refused to start.
+- Python: `PolicyConfig` takes `format`, `cedar_schema`, `datalog`,
+  `argument_limits` and `quorum`.
+
+### Security
+
+- New JSONL and SQLite audit log files are readable by their owner only, and
+  their folder is synced once the file is created. Existing files keep their
+  permissions.
+- A WASM skill may have one memory. A module with several could use a multiple
+  of its memory limit.
+- `Secret` and `S3Config` no longer print secret values or credentials in
+  `Debug` output.
+
+### Fixed
+
+- A `VAK_` switch set to `1`, `yes` or `on` turned the setting off.
+- `vak receipt verify` accepted a result that didn't match the one logged.
+- Cedar: under the built-in schema, every call from the Python SDK was denied,
+  because the SDK records a role for each agent. The schema now declares
+  `role?`. A schema of your own needs it too.
+- MCP `resources/read` answered with placeholder text as if it were the
+  resource.
+- The crate's quick-start example failed when run.
+
+### Changed
+
+- `MarketplaceClient::new` fails when `registry_url` is empty, which it now is
+  by default.
+- The release workflow runs the built binaries and wheels before it publishes,
+  and compares their sizes with the last release.
+
 ## [0.5.0] - 2026-12-24
 
 A security release. **Upgrade from 0.4.0**: it can load a policy file while

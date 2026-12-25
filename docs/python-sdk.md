@@ -4,7 +4,7 @@ The `verifiable-agent-kernel` package puts the Rust kernel in your Python
 process. Every tool call goes through the kernel's policy, is recorded in its
 audit log before and after it runs, and comes back with a signed receipt.
 
-The package version follows the crate: 0.5.0 is the current release.
+The package version follows the crate: 0.5.1 is the current release.
 
 ## Installation
 
@@ -24,7 +24,7 @@ To build from a checkout instead:
 
 ```bash
 pip install maturin
-maturin develop --release --features python
+maturin develop --release
 ```
 
 ## Quick start

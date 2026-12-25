@@ -8,7 +8,7 @@ VAK comes in three forms. Pick the one that matches how your agent runs.
 | Run calls, verify logs, or serve MCP from a shell | The [`vak` command](cli.md) |
 | Put Python tools behind the kernel | The [`verifiable-agent-kernel`](https://pypi.org/project/verifiable-agent-kernel/) package |
 
-All three are version 0.5.0 and use the same kernel, configuration format and
+All three are version 0.5.1 and use the same kernel, configuration format and
 audit log format.
 
 ## Rust library
@@ -60,13 +60,16 @@ vak = { version = "0.5", default-features = false }
 Prebuilt binaries for Linux (x86_64, aarch64), macOS (x86_64, Apple silicon)
 and Windows (x86_64) are attached to each
 [GitHub release](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases),
-with a `SHA256SUMS` file to check them against.
+with a `SHA256SUMS` file to check them against. They include Cedar policies,
+the reasoner guards and quorum votes, so a config that sets `policy.format:
+cedar`, `policy.datalog`, `policy.argument_limits`, `policy.prompt_injection`
+or `policy.quorum` works without building from source.
 
 ```bash
-curl -LO https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases/download/v0.5.0/vak-0.5.0-x86_64-unknown-linux-gnu.tar.gz
-curl -LO https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases/download/v0.5.0/SHA256SUMS
+curl -LO https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases/download/v0.5.1/vak-0.5.1-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases/download/v0.5.1/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
-tar xzf vak-0.5.0-x86_64-unknown-linux-gnu.tar.gz
+tar xzf vak-0.5.1-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 Or build it with Cargo:
@@ -86,6 +89,8 @@ vak check calculator '{"operation":"add","operands":[1,2]}'
 
 Requires Python 3.9 or later. Wheels are built for Linux (x86_64, aarch64,
 glibc 2.28 or later), macOS (x86_64, Apple silicon) and Windows (x86_64).
+They include Cedar policies, the reasoner guards and quorum votes, as the
+command line binaries do.
 
 ```bash
 pip install verifiable-agent-kernel
@@ -103,7 +108,7 @@ Rust toolchain. To build from a clone instead:
 
 ```bash
 pip install maturin
-maturin develop --release --features python
+maturin develop --release
 ```
 
 ## Docker

@@ -1,6 +1,6 @@
 # Status and roadmap
 
-VAK is alpha software, and 0.5.0 is the current release. The request
+VAK is alpha software, and 0.5.1 is the current release. The request
 path, policy, audit log and sandbox are built, tested through
 `Kernel::execute`, and covered by CI. Several modules around that core are
 research code: some are heuristics, some are stubs, and a few are known not to
@@ -21,7 +21,7 @@ each problem with file and line evidence.
 | **Experimental** | Behind a feature flag that is off by default. Do not rely on it. |
 | **Standalone** | Works as a library module, but `Kernel::execute` never calls it. |
 
-## What ships in 0.5.0
+## What ships in 0.5.1
 
 ### Core
 
@@ -72,7 +72,7 @@ each problem with file and line evidence.
 | `SecretScrubber` | Standalone | Feature `secret-scrubbing`, off by default. Redacts correctly, but nothing in the kernel calls it: tool calls and the audit log aren't scrubbed. |
 | S3 and multi-region audit archives | Works, tested against RustFS | Each flush stores one gzipped JSONL object, signed with AWS Signature V4, and keeps its buffer until every required region has it. `check_consistency` lists and reads every region back and compares entries by id and hash; it reads the whole archive, so it costs more as the archive grows. In active-passive and primary-only modes VAK writes only the primary, so the replicas show entries missing unless S3 replication copies them. Tested against AWS's signing examples, a local stand-in and RustFS in CI, not against AWS S3 itself (finding K12). |
 | Skill marketplace installs | Verified | With signature checks on (the default), `install` writes only a manifest signed by a key in `trusted_keys` over the binary it downloaded, and the kernel checks it again at load ([ADR 0024](adr/0024-marketplace-installs-verify-the-publishers-signed-manifest.md)). Dependency ranges resolve to the highest version that isn't yanked. |
-| Skill registry | Unreleased, tested | `vak registry` keeps a registry in a directory and serves it read-only over HTTP (feature `registry-server`); a version is published only if its named publisher signed it, and never replaced ([ADR 0027](adr/0027-a-skill-registry-accepts-only-packages-its-publishers-signed.md)). No reviews or ratings, no key rotation, and no hosted registry. |
+| Skill registry | Works, tested | `vak registry` keeps a registry in a directory and serves it read-only over HTTP (feature `registry-server`); a version is published only if its named publisher signed it, and never replaced ([ADR 0027](adr/0027-a-skill-registry-accepts-only-packages-its-publishers-signed.md)). No reviews or ratings, no key rotation, and no hosted registry. |
 
 ## In development
 
@@ -100,11 +100,10 @@ The next work, in rough priority order. Each item is open in `TODO.md`.
 - The WebAssembly Component Model for skills.
 - A `vak check` mode that runs guards, and the `vak-guard` plugin that
   depends on it.
-- CI checks that are required before a merge to `main`.
 
 ## Known limitations
 
-These hold in 0.5.0.
+These hold in 0.5.1.
 
 - **The audit log grows without limit.** The kernel keeps every entry in
   memory as well as on disk, and reads the whole log back when it opens it, so
@@ -122,6 +121,12 @@ These hold in 0.5.0.
   registers no agents, so with this setting on it refuses every call.
 - **`vak check` decides from the rules alone.** It doesn't run guards, so a
   call it allows can still be refused by a guard at `vak run`.
+
+## New in 0.5.1
+
+The prebuilt binaries and Python wheels now include Cedar policies, the
+reasoner guards and quorum votes. The [changelog](changelog.md) lists the
+fixes and the behavior changes to check first.
 
 ## New in 0.5.0
 

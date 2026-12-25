@@ -29,7 +29,7 @@ cedar = ["vak/cedar"]
 swarm = ["vak/swarm"]
 
 [dependencies]
-vak = { path = "..", version = "0.5.0" }
+vak = { path = "..", version = "0.5.1" }
 clap = { version = "4.5", features = ["derive"] }
 tokio = { workspace = true }
 serde_json = { workspace = true }

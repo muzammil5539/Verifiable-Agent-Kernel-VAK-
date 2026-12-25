@@ -185,8 +185,8 @@ CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --features full
 **The `wasm32-unknown-unknown` target is missing.** Skills need it:
 `rustup target add wasm32-unknown-unknown`.
 
-**The Python extension won't build.** It needs `maturin` and the `python`
-feature: `maturin develop --release --features python`.
+**The Python extension won't build.** Build it with `maturin`:
+`maturin develop --release`.
 
 **`cedar_check` fails.** SymCC proofs need the `cvc5` solver (1.3.1) on your
 `PATH`, and the `cedar-analysis` feature.

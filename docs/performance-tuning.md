@@ -31,7 +31,7 @@ Reproduce them with:
 
 ```bash
 cargo bench --bench overhead
-maturin develop --release --features python && python benches/python_overhead.py
+maturin develop --release && python benches/python_overhead.py
 ```
 
 ## What changes the cost

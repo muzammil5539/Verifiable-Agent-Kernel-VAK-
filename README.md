@@ -20,7 +20,7 @@ Think of it as the checkpoint at a building's door: the agent can ask for anythi
 | Command line and MCP server | `cargo install vak-cli`, or a prebuilt binary from the [releases page](https://github.com/muzammil5539/Verifiable-Agent-Kernel-VAK-/releases) |
 | Python | `pip install verifiable-agent-kernel` (import `vak`) |
 
-The current release is 0.5.0. Building from source needs Rust 1.97 or later. See [Installation](https://vak-docs-muzammil-ff21.vercel.app/installation/) for features and platforms.
+The current release is 0.5.1. Building from source needs Rust 1.97 or later. See [Installation](https://vak-docs-muzammil-ff21.vercel.app/installation/) for features and platforms.
 
 ## What it does
 
@@ -127,7 +127,7 @@ List the file in `policy.policy_paths`. See [Writing policies](https://vak-docs-
 
 ## Status
 
-VAK is young. What ships in 0.5.0:
+VAK is young. What ships in 0.5.1:
 
 | Area | State |
 |---|---|
