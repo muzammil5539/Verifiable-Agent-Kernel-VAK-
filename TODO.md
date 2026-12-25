@@ -244,8 +244,8 @@ request path. In order of leverage:
       `vak skill package/search/install` packages and installs.
       `tests/skill_marketplace.rs` and `cli/tests/registry.rs` publish, serve,
       install and run a skill through it. Still missing: reviews and ratings,
-      publisher key rotation, and a hosted registry (the default
-      `registry_url` still answers nothing).
+      publisher key rotation, and a hosted registry (there is no
+      default `registry_url`).
 - [x] **Gate high-risk actions on the neuro-symbolic reasoner.** Done
       (docs/adr/0025): a tool is high-risk when `policy.argument_limits` lists
       it, and `ArgumentLimitGuard` checks its arguments against the listed

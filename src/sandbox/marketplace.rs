@@ -64,7 +64,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// Configuration for the marketplace client
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarketplaceConfig {
-    /// Registry URL
+    /// Registry URL. There is no default, since VAK runs no public registry:
+    /// [`MarketplaceClient::new`] refuses an empty one.
     pub registry_url: String,
     /// API key for authentication (optional)
     pub api_key: Option<String>,
@@ -171,7 +172,7 @@ fn now_secs() -> u64 {
 impl Default for MarketplaceConfig {
     fn default() -> Self {
         Self {
-            registry_url: "https://registry.vak.dev/v1".to_string(),
+            registry_url: String::new(),
             api_key: None,
             cache_dir: PathBuf::from(".vak/cache/skills"),
             enable_cache: true,
@@ -781,7 +782,21 @@ pub struct MarketplaceClient {
 
 impl MarketplaceClient {
     /// Create a new marketplace client
+    ///
+    /// # Errors
+    ///
+    /// [`MarketplaceError::NetworkError`] if `registry_url` is empty or the
+    /// HTTP client can't be built, and [`MarketplaceError::IoError`] if the
+    /// cache directory can't be created.
     pub async fn new(config: MarketplaceConfig) -> Result<Self, MarketplaceError> {
+        if config.registry_url.trim().is_empty() {
+            return Err(MarketplaceError::NetworkError(
+                "no registry_url is set; VAK runs no public registry, so give the \
+                 address of one (`vak registry serve` runs your own)"
+                    .to_string(),
+            ));
+        }
+
         // Create cache directory if it doesn't exist
         if config.enable_cache {
             std::fs::create_dir_all(&config.cache_dir)
@@ -1618,6 +1633,18 @@ mod tests {
         let local = MarketplaceConfig::local("http://localhost:8080");
         assert!(!local.verify_signatures);
         assert!(local.allow_prerelease);
+    }
+
+    #[tokio::test]
+    async fn a_client_needs_a_registry_address() {
+        let error = MarketplaceClient::new(MarketplaceConfig::default())
+            .await
+            .err()
+            .map(|e| e.to_string());
+        assert!(
+            error.as_deref().is_some_and(|e| e.contains("registry_url")),
+            "{error:?}"
+        );
     }
 
     #[test]
