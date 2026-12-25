@@ -279,7 +279,9 @@ when {
 The kernel refuses to start with a schema that doesn't accept what it
 supplies, and denies any request that doesn't match the schema. Agent
 attributes must be declared in the schema too, or that agent's calls are
-denied.
+denied. The Python SDK records a `role` for every agent (`"default"` unless
+given), so a schema of your own needs `role?: String` on `Agent` to serve it;
+the built-in schema declares it.
 
 A `permit` policy can set a memory limit with an
 annotation, which works as [`memory_limit_bytes`](#memory-limits) does in

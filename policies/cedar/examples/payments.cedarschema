@@ -5,6 +5,8 @@ namespace Vak {
   entity Agent {
     internal: Bool,
     name: String,
+    // The Python SDK records a role for every agent.
+    role?: String,
     // Set on an agent's record with `AgentRecord::with_attribute("team", ..)`.
     team?: String,
   };

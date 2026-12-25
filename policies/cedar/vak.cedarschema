@@ -24,6 +24,9 @@ namespace Vak {
     internal: Bool,
     // The record's name.
     name: String,
+    // The record's role. The Python SDK records one for every agent
+    // ("default" unless given), so it is declared here.
+    role?: String,
     // The kernel passes every attribute an agent's record carries, and
     // denies the agent's requests if one isn't declared here. Declare yours,
     // optional (`?`) unless every record has it, e.g.
