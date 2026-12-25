@@ -127,7 +127,8 @@ jobs:
           - { os: ubuntu-24.04, target: x86_64 }
           - { os: ubuntu-24.04-arm, target: aarch64 }
           - { os: macos-latest, target: aarch64 }
-          - { os: macos-latest, target: x86_64 }
+          # An Intel runner: an arm64 one can't load the wheel it just built.
+          - { os: macos-15-intel, target: x86_64 }
           - { os: windows-latest, target: x64 }
     steps:
       - uses: actions/checkout@v4
@@ -139,12 +140,6 @@ jobs:
           target: ${{ matrix.target }}
           args: --release --locked --out dist
           manylinux: "2_28"
-      # The x86_64 macOS wheel needs an x86_64 Python (under Rosetta) to load.
-      - if: matrix.os == 'macos-latest' && matrix.target == 'x86_64'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          architecture: x64
       - name: Test the built wheel
         shell: bash
         run: |
