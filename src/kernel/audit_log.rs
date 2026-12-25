@@ -145,6 +145,31 @@ impl Trail {
     }
 }
 
+/// Sets the permissions a newly created log file gets: read and write for its
+/// owner, nothing for anyone else. Elsewhere than Unix the platform's default
+/// applies.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn owner_only(options: &mut OpenOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+}
+
+/// Makes a new file's directory entry durable. `sync_data` on the file alone
+/// doesn't, so a crash soon after could lose the whole log. Unix only:
+/// elsewhere a directory can't be opened to sync it.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        File::open(parent.unwrap_or_else(|| Path::new(".")))?.sync_all()?;
+    }
+    Ok(())
+}
+
 /// The error an append returns once a durable log has stopped accepting them.
 fn refused(path: &Path, reason: &str) -> AuditLogError {
     AuditLogError::Io(format!(
@@ -234,6 +259,8 @@ impl AuditLog for MemoryAuditLog {
 /// An [`AuditLog`] in an append-only JSONL file, one entry per line.
 ///
 /// - Each append is written and `sync_data`'d before `append` returns.
+/// - On Unix a new log file is readable and writable by its owner only, and
+///   its directory is synced when the file is created.
 /// - Opening reads every line, verifies the hash chain, and rebuilds the
 ///   Merkle tree. A file that doesn't verify is refused rather than repaired,
 ///   including a torn last line left by a crash mid-write: an operator
@@ -323,13 +350,21 @@ impl FileAuditLog {
 
         let mut options = OpenOptions::new();
         options.read(true);
+        let mut creating = false;
         if access == Access::Write {
             if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(parent).map_err(io)?;
             }
+            creating = !path.try_exists().map_err(io)?;
             options.create(true).append(true);
+            // The log records every call and its arguments, so a new one is
+            // readable by its owner only. An existing file keeps its mode.
+            owner_only(&mut options);
         }
         let mut file = options.open(path).map_err(io)?;
+        if creating {
+            sync_parent_dir(path).map_err(io)?;
+        }
 
         // Lock before reading, so the entries replayed here are still the
         // tail when the first append links to them.
@@ -484,6 +519,8 @@ const SQLITE_SCHEMA: &str = "
 ///   is durable. A crash mid-append rolls the row back, so unlike the JSONL
 ///   file the log reopens cleanly, without the entry (whose tool the kernel
 ///   never ran, since the append never returned `Ok`).
+/// - On Unix a new database (with its `-wal` and `-shm` files) is readable
+///   and writable by its owner only, like a [`FileAuditLog`].
 /// - A row holds the entry as the same JSON [`FileAuditLog`] writes, so it can
 ///   be queried with SQLite's `json_extract`.
 /// - Opening reads every row in leaf order, checks that leaf indices are
@@ -555,6 +592,17 @@ impl SqliteAuditLog {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)
                 .map_err(|e| AuditLogError::Io(format!("{}: {e}", path.display())))?;
+        }
+        // SQLite would create the database with the default permissions, so
+        // create it first (an empty file is an empty database). Its `-wal`
+        // and `-shm` files take the database's permissions.
+        let io = |e: std::io::Error| AuditLogError::Io(format!("{}: {e}", path.display()));
+        if !path.try_exists().map_err(io)? {
+            let mut options = OpenOptions::new();
+            options.create(true).append(true);
+            owner_only(&mut options);
+            options.open(path).map_err(io)?;
+            sync_parent_dir(path).map_err(io)?;
         }
         let conn = Connection::open(path).map_err(sql)?;
 
@@ -1084,5 +1132,39 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         survives_a_dropped_append(&dir.path().join("audit.jsonl"), FileAuditLog::open).await;
         survives_a_dropped_append(&dir.path().join("audit.db"), SqliteAuditLog::open).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_new_log_files_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+
+        let jsonl = dir.path().join("sub").join("audit.jsonl");
+        let log = FileAuditLog::open(&jsonl).await.unwrap();
+        log.append(entry("a")).await.unwrap();
+        assert_eq!(mode(&jsonl), 0o600);
+
+        let db = dir.path().join("audit.db");
+        let log = SqliteAuditLog::open(&db).await.unwrap();
+        log.append(entry("a")).await.unwrap();
+        for name in ["audit.db", "audit.db-wal", "audit.db-shm"] {
+            assert_eq!(mode(&dir.path().join(name)), 0o600, "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_an_existing_log_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        std::fs::write(&path, "").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let log = FileAuditLog::open(&path).await.unwrap();
+        log.append(entry("a")).await.unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
     }
 }
