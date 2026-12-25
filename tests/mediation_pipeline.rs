@@ -99,8 +99,8 @@ async fn receipt_proves_decision_and_outcome() {
     let outcome = entries[1].outcome.as_ref().unwrap();
     assert_eq!(outcome.decision_leaf, 0);
     assert!(outcome.success);
-    let result_bytes = serde_json::to_vec(response.result.as_ref().unwrap()).unwrap();
-    let expected = format!("{:x}", Sha256::digest(&result_bytes));
+    let result = vak::kernel::types::canonical_json(response.result.as_ref().unwrap());
+    let expected = format!("{:x}", Sha256::digest(result.as_bytes()));
     assert_eq!(outcome.result_sha256.as_deref(), Some(expected.as_str()));
 }
 

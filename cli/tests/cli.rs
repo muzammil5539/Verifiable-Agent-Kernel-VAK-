@@ -147,6 +147,25 @@ fn run_receipt_and_log_verify_end_to_end() {
     );
     assert_eq!(receipt.status.code(), Some(0), "{receipt:?}");
     assert_eq!(json(&receipt)["verified"], true);
+    assert_eq!(json(&receipt)["result_checked"], true);
+
+    // A real receipt beside a result the call didn't return.
+    let mut forged = response.clone();
+    forged["response"]["result"]["result"] = 500.0.into();
+    fs::write(path.join("forged.json"), forged.to_string()).unwrap();
+    let forged = vak(
+        path,
+        &[
+            "receipt",
+            "verify",
+            "forged.json",
+            "--log",
+            "audit.jsonl",
+            "--public-key",
+            &public,
+        ],
+    );
+    assert_eq!(forged.status.code(), Some(5), "{forged:?}");
 
     // The same receipt read from stdin.
     let mut child = Command::new(env!("CARGO_BIN_EXE_vak"))

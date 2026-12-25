@@ -592,7 +592,7 @@ pub struct AuditOutcome {
     /// The failure, if it did not succeed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Hex SHA-256 of the result's JSON serialization, if there was a result.
+    /// Hex SHA-256 of the result's [`canonical_json`], if there was a result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_sha256: Option<String>,
     /// Time the tool took, in milliseconds.
