@@ -8,7 +8,6 @@
 //!
 //! The MCP server enables:
 //! - Standard MCP protocol for ecosystem interoperability
-//! - Exposing VAK tools as MCP resources
 //! - Bidirectional communication with MCP clients
 //! - Tool execution with policy enforcement
 //!
@@ -17,8 +16,10 @@
 //! MCP uses JSON-RPC 2.0 over stdin/stdout or WebSocket:
 //! - `tools/list`: List available tools
 //! - `tools/call`: Execute a tool
-//! - `resources/list`: List available resources
-//! - `resources/read`: Read a resource
+//! - `resources/list`: List registered resources
+//!
+//! The server holds no content for a resource, so `resources/read` is refused
+//! and the capability is off by default.
 //!
 //! # Example
 //!
@@ -328,7 +329,7 @@ impl Default for McpConfig {
             name: "VAK MCP Server".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             enable_tools: true,
-            enable_resources: true,
+            enable_resources: false,
             enable_prompts: false,
             max_request_size: 10 * 1024 * 1024, // 10MB
             timeout_secs: 60,
@@ -438,7 +439,8 @@ impl McpServer {
         self.register_tool_handler(Arc::new(tool)).await;
     }
 
-    /// Register a resource
+    /// Register a resource, so `resources/list` names it. Its content can't
+    /// be read through this server.
     pub async fn register_resource(&self, resource: McpResource) {
         let uri = resource.uri.clone();
         let mut resources = self.resources.write().await;
@@ -555,22 +557,23 @@ impl McpServer {
         };
 
         let resources = self.resources.read().await;
-        match resources.get(&params.uri) {
-            Some(resource) => {
-                let result = serde_json::json!({
-                    "contents": [{
-                        "uri": resource.uri,
-                        "mimeType": resource.mime_type,
-                        "text": format!("Resource content for {}", resource.name)
-                    }]
-                });
-                JsonRpcResponse::success(request.id, result)
-            }
-            None => JsonRpcResponse::error(
+        if resources.contains_key(&params.uri) {
+            // Never answer with made-up text: a client would take it for
+            // the resource.
+            JsonRpcResponse::error(
+                request.id,
+                -32603,
+                format!(
+                    "Reading resources is not supported, so {} has no content",
+                    params.uri
+                ),
+            )
+        } else {
+            JsonRpcResponse::error(
                 request.id,
                 -32602,
                 format!("Resource not found: {}", params.uri),
-            ),
+            )
         }
     }
 
@@ -1200,25 +1203,6 @@ pub async fn create_vak_mcp_server_for_agent(kernel: Arc<Kernel>, agent: &str) -
             .await;
     }
 
-    // Register VAK resources
-    server
-        .register_resource(McpResource {
-            uri: "vak://policies".to_string(),
-            name: "VAK Policies".to_string(),
-            description: Some("Active policy configurations".to_string()),
-            mime_type: Some("application/json".to_string()),
-        })
-        .await;
-
-    server
-        .register_resource(McpResource {
-            uri: "vak://skills".to_string(),
-            name: "VAK Skills".to_string(),
-            description: Some("Registered WASM skills".to_string()),
-            mime_type: Some("application/json".to_string()),
-        })
-        .await;
-
     server
 }
 
@@ -1333,5 +1317,29 @@ mod tests {
             .await
             .unwrap();
         assert!(reply.contains(r#""result""#), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn reading_a_resource_never_returns_made_up_content() {
+        let server = McpServer::new(McpConfig::default());
+        assert!(server.server_info.capabilities.resources.is_none());
+        server
+            .register_resource(McpResource {
+                uri: "vak://policies".to_string(),
+                name: "VAK Policies".to_string(),
+                description: None,
+                mime_type: None,
+            })
+            .await;
+        let request = JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: serde_json::json!(1),
+            method: "resources/read".to_string(),
+            params: serde_json::json!({"uri": "vak://policies"}),
+        };
+        let response = server.handle_request(request).await;
+        assert!(response.result.is_none());
+        let error = response.error.unwrap();
+        assert!(error.message.contains("not supported"), "{}", error.message);
     }
 }
