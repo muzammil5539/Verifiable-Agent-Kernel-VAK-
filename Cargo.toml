@@ -233,7 +233,7 @@ cedar = ["dep:cedar-policy"]
 # Proves properties of whole Cedar policy sets with SymCC (docs/adr/0009).
 # Checks need the cvc5 1.3.1 solver at run time (`CVC5` or `cvc5` on PATH).
 cedar-analysis = ["cedar", "dep:cedar-policy-symcc"]
-# Serves a skill registry over HTTP for MarketplaceClient (docs/adr/0026).
+# Serves a skill registry over HTTP for MarketplaceClient (docs/adr/0027).
 registry-server = ["wasm", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 # Python bindings (PyO3); built by maturin.
 python = ["dep:pyo3"]
